@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Cozytouch - Antigel Intelligent</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#0284c7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.svg">
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0f9ff',
+              100: '#e0f2fe',
+              500: '#0ea5e9',
+              600: '#0284c7',
+              700: '#0369a1',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Empêche le rebond du scroll sur iOS */
+    html, body {
+      overscroll-behavior-y: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen pb-12 font-sans selection:bg-brand-600 selection:text-white">
+
+  <!-- Top Bar Mobile -->
+  <header class="sticky top-0 z-40 bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-4 py-3.5 shadow-md">
+    <div class="max-w-xl mx-auto flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-brand-600 to-sky-400 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white flex items-center gap-1.5">
+            Cozytouch Antigel
+            <span class="text-xs font-normal px-2 py-0.5 rounded-full bg-sky-950 border border-sky-800 text-sky-300">PWA</span>
+          </h1>
+          <p class="text-xs text-slate-400">Automatisation tous les 2 jours</p>
+        </div>
+      </div>
+      <!-- Statut Badge -->
+      <div id="header-status-badge" class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 border border-slate-700 text-slate-300">
+        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+        <span>Chargement...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenu Principal -->
+  <main class="max-w-xl mx-auto px-4 pt-4 space-y-4">
+
+    <!-- Toast Notification Flottante -->
+    <div id="toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl shadow-2xl text-sm font-medium transition-all duration-300 flex items-center space-x-2"></div>
+
+    <!-- Alerte Si Chauffe Active -->
+    <div id="active-heat-banner" class="hidden rounded-2xl bg-gradient-to-r from-orange-950/80 to-red-950/80 border border-orange-600/40 p-4 shadow-lg shadow-orange-950/40">
+      <div class="flex items-start justify-between">
+        <div class="flex items-center space-x-3">
+          <span class="text-2xl animate-bounce">🔥</span>
+          <div>
+            <h3 class="text-sm font-bold text-orange-200">Chauffe en cours active</h3>
+            <p id="active-heat-details" class="text-xs text-orange-300/80 mt-0.5">Fin prévue : calcul...</p>
+          </div>
+        </div>
+        <button onclick="forceStopHeating()" class="px-3 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-500 text-white rounded-lg shadow transition">
+          Couper
+        </button>
+      </div>
+    </div>
+
+    <!-- Alerte Si Radiateurs en attente cette nuit -->
+    <div id="pending-heat-banner" class="hidden rounded-2xl bg-amber-950/50 border border-amber-600/30 p-4 shadow-lg">
+      <div class="flex items-center space-x-3">
+        <span class="text-2xl">❄️</span>
+        <div>
+          <h3 class="text-sm font-bold text-amber-200" id="pending-title">Alerte gel détectée</h3>
+          <p id="pending-heat-details" class="text-xs text-amber-300/80 mt-0.5"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Carte 1 : Connexion Cozytouch -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center space-x-2">
+          <span class="text-slate-400">🔑</span>
+          <h2 class="text-sm font-semibold text-white">Compte Cozytouch (Atlantic)</h2>
+        </div>
+        <span id="auth-status-pill" class="text-xs px-2 py-0.5 rounded-md bg-slate-800 text-slate-400">Non connecté</span>
+      </div>
+
+      <form id="auth-form" onsubmit="handleLogin(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Email Cozytouch</label>
+          <input type="email" id="auth-email" required placeholder="nom@exemple.com"
+                 class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-brand-500">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Mot de passe</label>
+          <input type="password" id="auth-password" required placeholder="••••••••"
+                 class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-sm text-white focus:outline-none focus:border-brand-500">
+        </div>
+        <button type="submit" id="btn-login"
+                class="w-full py-2.5 px-4 bg-brand-600 hover:bg-brand-500 active:scale-[0.99] transition font-medium text-sm text-white rounded-xl shadow-lg shadow-brand-600/20 flex items-center justify-center space-x-2">
+          <span>Se connecter / Détecter mes radiateurs</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- Carte 2 : Sélection des Radiateurs -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center space-x-2">
+          <span class="text-slate-400">🌡️</span>
+          <h2 class="text-sm font-semibold text-white">Radiateurs à surveiller</h2>
+        </div>
+        <button onclick="refreshDevices()" class="text-xs text-brand-500 hover:underline flex items-center gap-1">
+          <span>Rafraîchir</span>
+        </button>
+      </div>
+
+      <div id="radiators-container" class="space-y-2">
+        <div class="text-center py-6 text-slate-500 text-xs">
+          Connectez-vous pour afficher la liste de vos radiateurs.
+        </div>
+      </div>
+    </section>
+
+    <!-- Carte 3 : Paramètres de la Règle -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm space-y-4">
+      <div class="flex items-center space-x-2">
+        <span class="text-slate-400">⚙️</span>
+        <h2 class="text-sm font-semibold text-white">Règles d'allumage automatique</h2>
+      </div>
+
+      <!-- Seuil Température -->
+      <div>
+        <div class="flex justify-between items-center text-xs mb-1">
+          <span class="text-slate-400 font-medium">Seuil de température d'alerte</span>
+          <span id="val-temp-threshold" class="font-bold text-sky-400 text-sm">4.0 °C</span>
+        </div>
+        <input type="range" id="input-temp-threshold" min="0" max="15" step="0.5" value="4.0"
+               oninput="document.getElementById('val-temp-threshold').textContent = this.value + ' °C'"
+               class="w-full accent-brand-500 cursor-pointer">
+        <p class="text-[11px] text-slate-500 mt-0.5">Si la température relevée est inférieure à cette valeur, l'allumage sera déclenché.</p>
+      </div>
+
+      <!-- Durée m heures -->
+      <div>
+        <div class="flex justify-between items-center text-xs mb-1">
+          <span class="text-slate-400 font-medium">Durée de fonctionnement nocturne (m heures)</span>
+          <span id="val-duration-hours" class="font-bold text-orange-400 text-sm">2.0 h</span>
+        </div>
+        <input type="range" id="input-duration-hours" min="0.5" max="8" step="0.5" value="2.0"
+               oninput="document.getElementById('val-duration-hours').textContent = this.value + ' h'"
+               class="w-full accent-orange-500 cursor-pointer">
+        <p class="text-[11px] text-slate-500 mt-0.5">Durée pendant laquelle le radiateur restera allumé dans la nuit qui suit.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 pt-1">
+        <!-- Fréquence n jours -->
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">
+            Relevé tous les <span id="val-check-interval" class="font-bold text-sky-400">2</span> jours (n)
+          </label>
+          <input type="range" id="input-check-interval" min="1" max="14" step="1" value="2"
+                 oninput="document.getElementById('val-check-interval').textContent = this.value"
+                 class="w-full accent-sky-500 cursor-pointer">
+        </div>
+
+        <!-- Heure nocturne -->
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Départ de la chauffe la nuit</label>
+          <select id="select-night-hour" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white">
+            <option value="0">Minuit (00:00)</option>
+            <option value="1">01:00 du matin</option>
+            <option value="2">02:00 du matin</option>
+            <option value="3" selected>03:00 du matin</option>
+            <option value="4">04:00 du matin</option>
+            <option value="5">05:00 du matin</option>
+            <option value="6">06:00 du matin</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Action à la fin des m heures -->
+      <div class="grid grid-cols-2 gap-3 pt-1">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">À la fin des m heures</label>
+          <select id="select-heating-off" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white">
+            <option value="off" selected>🛑 Extinction complète (Off)</option>
+            <option value="frostprotection">❄️ Mode Hors-gel</option>
+            <option value="eco">🌙 Mode Éco</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Heure de vérification T°</label>
+          <select id="select-check-hour" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white">
+            <option value="12">12:00 (Midi)</option>
+            <option value="18" selected>18:00 (Fin d'après-midi)</option>
+            <option value="20">20:00 (Soirée)</option>
+            <option value="22">22:00 (Avant la nuit)</option>
+          </select>
+        </div>
+      </div>
+
+      <button onclick="saveSettings()"
+              class="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs rounded-xl border border-slate-700 transition">
+        💾 Enregistrer les paramètres
+      </button>
+    </section>
+
+    <!-- Carte 4 : Actions Rapides & Tests -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
+      <div class="flex items-center space-x-2 mb-3">
+        <span class="text-slate-400">⚡</span>
+        <h2 class="text-sm font-semibold text-white">Actions manuelles</h2>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        <button onclick="runManualCheck()"
+                class="p-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-center transition">
+          <div class="text-base mb-1">🔍</div>
+          <div class="text-[11px] font-medium text-slate-300">Vérifier T°</div>
+        </button>
+
+        <button onclick="runTestHeat(5)"
+                class="p-2.5 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl text-center transition">
+          <div class="text-base mb-1">🔥</div>
+          <div class="text-[11px] font-medium text-orange-400">Test 5 min</div>
+        </button>
+
+        <button onclick="forceStopHeating()"
+                class="p-2.5 bg-red-950/30 hover:bg-red-950/50 border border-red-900/50 rounded-xl text-center transition">
+          <div class="text-base mb-1">🛑</div>
+          <div class="text-[11px] font-medium text-red-400">Arrêt forcé</div>
+        </button>
+      </div>
+    </section>
+
+    <!-- Carte 5 : Journal d'Activité -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center space-x-2">
+          <span class="text-slate-400">📜</span>
+          <h2 class="text-sm font-semibold text-white">Journal d'activité</h2>
+        </div>
+        <button onclick="loadStatus()" class="text-xs text-slate-400 hover:text-white">
+          Actualiser
+        </button>
+      </div>
+
+      <div id="logs-list" class="space-y-1.5 max-h-56 overflow-y-auto pr-1 text-xs font-mono">
+        <div class="text-slate-600 text-[11px] py-2">En attente des premiers événements...</div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Script d'interaction -->
+  <script src="/static/app.js"></script>
+</body>
+</html>
