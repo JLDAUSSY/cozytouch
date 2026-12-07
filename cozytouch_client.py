@@ -145,59 +145,154 @@ class CozytouchClient:
 
         data = response.json()
         raw_devices = data.get("devices", [])
-        heating_devices = []
+
+        # Construction du mapping placeOID -> nom de la pièce depuis rootPlace
+        places_map: Dict[str, str] = {}
+
+        def _collect_places(place: Optional[Dict[str, Any]], is_root: bool = False):
+            if not place:
+                return
+            oid = place.get("oid")
+            p_label = place.get("label", "").strip()
+            if oid and p_label and not is_root:
+                places_map[oid] = p_label
+            for sub in place.get("subPlaces", []) or []:
+                _collect_places(sub, is_root=False)
+
+        _collect_places(data.get("rootPlace"), is_root=True)
+
+        # Regroupement des sous-appareils (#1 radiateur + #2 sonde) par radiateur physique
+        grouped: Dict[str, Dict[str, Any]] = {}
 
         for d in raw_devices:
             ui_class = d.get("uiClass", "")
             widget = d.get("widget", "")
-            label = d.get("label", "Radiateur sans nom")
+            label = (d.get("label") or "").strip()
             device_url = d.get("deviceURL", "")
+            place_oid = d.get("placeOID", "")
 
-            # Extraction des états (températures, modes, etc.)
-            states_dict = {}
-            for state in d.get("states", []):
-                states_dict[state.get("name")] = state.get("value")
+            states_dict = {
+                s.get("name"): s.get("value")
+                for s in d.get("states", [])
+                if s.get("name")
+            }
+            attrs_dict = {
+                a.get("name"): a.get("value")
+                for a in d.get("attributes", [])
+                if a.get("name")
+            }
+            commands = [
+                cmd.get("commandName")
+                for cmd in d.get("definition", {}).get("commands", [])
+                if cmd.get("commandName")
+            ]
 
-            # Est-ce un radiateur ou thermostat ?
             is_heating = (
-                ui_class in ["HeatingSystem", "Thermostat", "Climate", "WaterHeatingSystem"]
+                ui_class in ["HeatingSystem", "Thermostat", "Climate", "WaterHeatingSystem", "TemperatureSensor"]
                 or "Heater" in widget
                 or "Heating" in widget
                 or "Thermostat" in widget
+                or "Temperature" in widget
                 or "core:TemperatureState" in states_dict
                 or "core:RoomTemperatureState" in states_dict
                 or "io:TargetHeatingLevelState" in states_dict
             )
 
-            if is_heating:
-                # Récupération de la température ambiante mesurée
-                current_temp = (
-                    states_dict.get("core:TemperatureState")
-                    or states_dict.get("core:RoomTemperatureState")
-                    or states_dict.get("core:WaterTemperatureState")
-                )
+            if not is_heating or not device_url:
+                continue
 
-                # Mode actuel (confort, eco, frostprotection, off...)
-                heating_mode = (
-                    states_dict.get("io:TargetHeatingLevelState")
-                    or states_dict.get("core:HeatingLevelState")
-                    or states_dict.get("core:OperatingModeState")
-                    or "inconnu"
-                )
-
-                target_temp = states_dict.get("core:TargetTemperatureState")
-
-                heating_devices.append({
-                    "deviceURL": device_url,
-                    "label": label,
+            base_id = device_url.split("#")[0]
+            if base_id not in grouped:
+                grouped[base_id] = {
+                    "actuator_url": None,
+                    "fallback_url": device_url,
+                    "room_name": None,
+                    "custom_label": None,
+                    "currentTemperature": None,
+                    "targetTemperature": None,
+                    "heatingMode": None,
                     "uiClass": ui_class,
                     "widget": widget,
-                    "currentTemperature": current_temp,
-                    "targetTemperature": target_temp,
-                    "heatingMode": heating_mode,
-                    "availableCommands": [cmd.get("commandName") for cmd in d.get("definition", {}).get("commands", [])],
-                    "allStates": states_dict,
-                })
+                    "availableCommands": [],
+                    "allStates": {},
+                }
+
+            entry = grouped[base_id]
+            entry["allStates"].update(states_dict)
+
+            # Nom de pièce via placeOID
+            if place_oid and place_oid in places_map and not entry["room_name"]:
+                entry["room_name"] = places_map[place_oid]
+
+            # Nom personnalisé éventuel (on ignore les noms génériques Overkiz)
+            is_generic = (
+                not label
+                or label.lower() in ("radiateur", "heater", "sensor", "temperature")
+                or label.upper().startswith("IO (")
+            )
+            if not is_generic and not entry["custom_label"]:
+                entry["custom_label"] = label
+            elif attrs_dict.get("core:NameAttribute") and not entry["custom_label"]:
+                entry["custom_label"] = str(attrs_dict["core:NameAttribute"])
+
+            # Est-ce l'actionneur principal (#1) ?
+            is_actuator = (
+                "setHeatingLevel" in commands
+                or "setOperatingMode" in commands
+                or ui_class in ["HeatingSystem", "Thermostat", "Climate", "WaterHeatingSystem"]
+            )
+            if is_actuator:
+                entry["actuator_url"] = device_url
+                entry["uiClass"] = ui_class
+                entry["widget"] = widget
+                entry["availableCommands"] = commands
+
+            # Température mesurée (souvent sur #2)
+            temp = (
+                states_dict.get("core:TemperatureState")
+                or states_dict.get("core:RoomTemperatureState")
+                or states_dict.get("core:WaterTemperatureState")
+            )
+            if temp is not None:
+                entry["currentTemperature"] = temp
+
+            # Mode de chauffe (souvent sur #1)
+            mode = (
+                states_dict.get("io:TargetHeatingLevelState")
+                or states_dict.get("core:HeatingLevelState")
+                or states_dict.get("core:OperatingModeState")
+            )
+            if mode is not None:
+                entry["heatingMode"] = mode
+
+            if states_dict.get("core:TargetTemperatureState") is not None:
+                entry["targetTemperature"] = states_dict.get("core:TargetTemperatureState")
+
+        heating_devices = []
+        for base_id, entry in grouped.items():
+            # On ignore les capteurs isolés sans aucun actionneur si besoin,
+            # mais on garde si actuator_url existe (ou fallback_url)
+            final_url = entry["actuator_url"] or entry["fallback_url"]
+            room = entry["room_name"]
+            custom = entry["custom_label"]
+
+            if room and custom and room.lower() != custom.lower():
+                final_label = f"{room} ({custom})"
+            else:
+                final_label = room or custom or f"Radiateur ({base_id.split('/')[-1]})"
+
+            heating_devices.append({
+                "deviceURL": final_url,
+                "label": final_label,
+                "roomName": room,
+                "uiClass": entry["uiClass"],
+                "widget": entry["widget"],
+                "currentTemperature": entry["currentTemperature"],
+                "targetTemperature": entry["targetTemperature"],
+                "heatingMode": entry["heatingMode"] or "inconnu",
+                "availableCommands": entry["availableCommands"],
+                "allStates": entry["allStates"],
+            })
 
         return heating_devices
 
