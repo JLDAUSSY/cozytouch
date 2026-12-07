@@ -68,6 +68,10 @@ async function loadConfig() {
     if (currentConfig.heating_mode_on !== undefined) {
       document.getElementById('select-heating-on').value = currentConfig.heating_mode_on;
     }
+    if (currentConfig.target_temp_on !== undefined) {
+      document.getElementById('input-target-temp-on').value = currentConfig.target_temp_on;
+      document.getElementById('val-target-temp-on').textContent = currentConfig.target_temp_on + ' °C';
+    }
     if (currentConfig.heating_mode_off !== undefined) {
       document.getElementById('select-heating-off').value = currentConfig.heating_mode_off;
     }
@@ -260,6 +264,7 @@ async function saveSettings() {
     check_hour: parseInt(document.getElementById('select-check-hour').value),
     night_end_hour: parseInt(document.getElementById('select-night-end').value),
     heating_mode_on: document.getElementById('select-heating-on').value,
+    target_temp_on: parseFloat(document.getElementById('input-target-temp-on').value),
     heating_mode_off: document.getElementById('select-heating-off').value,
     ntfy_topic: document.getElementById('input-ntfy-topic').value.trim(),
     pwa_url: document.getElementById('input-pwa-url').value.trim(),
