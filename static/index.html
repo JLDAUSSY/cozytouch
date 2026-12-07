@@ -39,42 +39,27 @@
 
   <!-- Top Bar Mobile -->
   <header class="sticky top-0 z-40 bg-slate-900/85 backdrop-blur-md border-b border-slate-800 px-4 py-2.5 shadow-md">
-    <div class="max-w-2xl mx-auto space-y-2">
-      <!-- Ligne supérieure : Logo JLDApps + JLDApps 2026 à gauche -->
-      <div class="flex items-center justify-between">
+    <div class="max-w-2xl mx-auto flex items-center justify-between gap-2">
+      <!-- Titre sans icône à gauche + logo JLDApps à droite du texte -->
+      <div>
         <div class="flex items-center space-x-2">
-          <div class="w-6 h-6 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-sm shadow-sky-500/30">
-            <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 17L9 7l4 10M6.5 14h5"/>
-              <path d="M15 7v10h2.5a3.5 3.5 0 0 0 0-7H15"/>
-            </svg>
-          </div>
-          <span class="text-xs font-bold tracking-wide text-sky-300">JLDApps <span class="text-slate-400 font-normal">2026</span></span>
+          <h1 class="text-sm font-bold tracking-tight text-white leading-tight">
+            Cozytouch antigel <span class="font-normal text-slate-300">by JLDApps 2026</span>
+          </h1>
+          <img src="/static/icons/jldapps-logo.png" alt="JLDApps"
+               onerror="this.style.display='none'"
+               class="h-6 w-auto rounded object-contain">
         </div>
-
-        <div class="flex items-center space-x-1.5">
-          <div id="tempo-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 border border-slate-700 text-slate-300">
-            Tempo: ...
-          </div>
-          <div id="header-status-badge" class="flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-300">
-            <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-            <span>...</span>
-          </div>
-        </div>
+        <p class="text-[11px] text-slate-400 leading-tight mt-0.5">Surveillance & EDF Tempo (Paris)</p>
       </div>
 
-      <!-- Titre application -->
-      <div class="flex items-center space-x-2.5">
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-brand-600 to-sky-400 flex items-center justify-center shadow-lg shadow-sky-500/20">
-          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-          </svg>
+      <div class="flex items-center space-x-1.5 shrink-0">
+        <div id="tempo-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 border border-slate-700 text-slate-300">
+          Tempo: ...
         </div>
-        <div>
-          <h1 class="text-sm font-bold tracking-tight text-white leading-tight">
-            Cozytouch Antigel
-          </h1>
-          <p class="text-[11px] text-slate-400 leading-tight">Surveillance & EDF Tempo (Paris)</p>
+        <div id="header-status-badge" class="flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 border border-slate-700 text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span>...</span>
         </div>
       </div>
     </div>
