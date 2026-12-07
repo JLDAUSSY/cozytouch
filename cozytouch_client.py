@@ -12,6 +12,12 @@ logger = logging.getLogger("cozytouch_client")
 
 # Serveur par défaut utilisé par les passerelles et l'application Atlantic Cozytouch
 DEFAULT_OVERKIZ_SERVER = "https://ha110-1.overkiz.com/enduser-mobile-web/enduserAPI"
+ATLANTIC_TOKEN_URL = "https://apis.groupe-atlantic.com/token"
+ATLANTIC_JWT_URLS = [
+    "https://apis.groupe-atlantic.com/magellan/accounts/jwt",
+    "https://apis.groupe-atlantic.com/gacoma/gacomawcfservice/accounts/jwt",
+]
+ATLANTIC_BASIC_AUTH = "Basic Q3RfMUpWeVRtSUxYOEllZkE3YVVOQmpGblpVYToyRWNORHpfZHkzNDJVSnFvMlo3cFNKTnZVdjBh"
 
 
 class CozytouchClient:
@@ -39,25 +45,74 @@ class CozytouchClient:
             self.session = None
             self.is_authenticated = False
 
+    async def _login_atlantic_oauth(self, session: httpx.AsyncClient, email: str, password: str) -> Optional[str]:
+        """Authentification OAuth2 Groupe Atlantic -> récupération du JWT Overkiz."""
+        token_resp = await session.post(
+            ATLANTIC_TOKEN_URL,
+            headers={
+                "Authorization": ATLANTIC_BASIC_AUTH,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            data={
+                "grant_type": "password",
+                "username": email,
+                "password": password,
+            },
+        )
+        if token_resp.status_code != 200:
+            logger.warning(f"Atlantic /token ({token_resp.status_code}): {token_resp.text}")
+            return None
+
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            return None
+
+        for jwt_url in ATLANTIC_JWT_URLS:
+            jwt_resp = await session.get(
+                jwt_url,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if jwt_resp.status_code == 200:
+                jwt_token = jwt_resp.text.strip().strip('"')
+                if jwt_token:
+                    return jwt_token
+            else:
+                logger.warning(f"Atlantic JWT {jwt_url} ({jwt_resp.status_code}): {jwt_resp.text}")
+
+        return None
+
     async def login(self, email: str, password: str) -> bool:
-        """Authentifie l'utilisateur auprès du serveur Overkiz / Cozytouch."""
+        """
+        Authentifie l'utilisateur auprès de Cozytouch :
+        1) Flux OAuth2 Groupe Atlantic -> JWT -> Overkiz /login
+        2) Repli sur l'authentification directe Overkiz (anciens comptes)
+        """
         session = await self._get_session()
         login_url = f"{self.base_url}/login"
-        payload = {"userId": email, "userPassword": password}
 
         try:
-            response = await session.post(login_url, data=payload)
+            # 1. Flux moderne Groupe Atlantic (OAuth2 + JWT)
+            jwt_token = await self._login_atlantic_oauth(session, email, password)
+            if jwt_token:
+                resp_jwt = await session.post(login_url, data={"jwt": jwt_token})
+                if resp_jwt.status_code == 200:
+                    self.is_authenticated = True
+                    self.user_id = email
+                    logger.info(f"Connexion réussie à Cozytouch (OAuth Atlantic) pour {email}")
+                    return True
+                logger.warning(f"Échec Overkiz /login avec JWT ({resp_jwt.status_code}): {resp_jwt.text}")
+
+            # 2. Repli : authentification directe Overkiz
+            response = await session.post(login_url, data={"userId": email, "userPassword": password})
             if response.status_code == 200:
                 self.is_authenticated = True
                 self.user_id = email
-                logger.info(f"Connexion réussie à Cozytouch pour {email}")
+                logger.info(f"Connexion réussie à Cozytouch (Overkiz direct) pour {email}")
                 return True
-            else:
-                logger.warning(
-                    f"Échec de connexion Cozytouch ({response.status_code}): {response.text}"
-                )
-                self.is_authenticated = False
-                return False
+
+            logger.warning(f"Échec de connexion Cozytouch ({response.status_code}): {response.text}")
+            self.is_authenticated = False
+            return False
         except Exception as e:
             logger.error(f"Erreur réseau lors du login Cozytouch: {e}")
             self.is_authenticated = False
