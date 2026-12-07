@@ -162,30 +162,42 @@ async def get_history(limit: int = 60):
     return {"status": "success", "rows": rows, "supabase": manager.supabase.enabled}
 
 
+@app.delete("/api/history/{row_id}")
+async def delete_history_row(row_id: str):
+    ok = await manager.delete_temperature_row(row_id)
+    if not ok:
+        raise HTTPException(status_code=500, detail="Échec de suppression")
+    return {"status": "success"}
+
+
 @app.get("/api/history/csv")
 async def export_history_csv():
     rows = await manager.get_temperature_history(limit=500)
+    # Collecter toutes les colonnes de radiateurs présentes
+    legacy_map = {
+        "1er Ch à la mée": "ch_a_la_mee",
+        "1er Ch légende hirondelles": "ch_legende_hirondelles",
+        "RdC Ch verger": "rdc_ch_verger",
+        "RdC Cuisine": "rdc_cuisine",
+    }
+    radiator_cols = list(legacy_map.keys())
+    for r in rows:
+        for name in (r.get("readings") or {}).keys():
+            if name not in radiator_cols:
+                radiator_cols.append(name)
+
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
-    writer.writerow([
-        "Date",
-        "1er Ch à la mée",
-        "1er Ch légende hirondelles",
-        "RdC Ch verger",
-        "RdC Cuisine",
-        "Tempo EDF",
-        "Action",
-    ])
+    writer.writerow(["Date"] + radiator_cols + ["Tempo EDF", "Action"])
     for r in rows:
-        writer.writerow([
-            r.get("recorded_at", ""),
-            r.get("ch_a_la_mee", ""),
-            r.get("ch_legende_hirondelles", ""),
-            r.get("rdc_ch_verger", ""),
-            r.get("rdc_cuisine", ""),
-            r.get("tempo_color", ""),
-            r.get("action_taken", ""),
-        ])
+        readings = r.get("readings") or {}
+        vals = []
+        for col_name in radiator_cols:
+            v = readings.get(col_name)
+            if v is None and col_name in legacy_map:
+                v = r.get(legacy_map[col_name])
+            vals.append("" if v is None else v)
+        writer.writerow([r.get("recorded_at", "")] + vals + [r.get("tempo_color", ""), r.get("action_taken", "")])
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue().encode("utf-8-sig")]),

@@ -150,9 +150,34 @@ class SupabaseService:
                 resp = await client.post(endpoint, json=row, headers=self._headers())
                 if resp.status_code in (200, 201):
                     return True
+                # Repli si la colonne 'readings' n'a pas encore été ajoutée dans Supabase
+                if resp.status_code == 400 and "readings" in row:
+                    fallback_row = {k: v for k, v in row.items() if k != "readings"}
+                    resp2 = await client.post(endpoint, json=fallback_row, headers=self._headers())
+                    if resp2.status_code in (200, 201):
+                        return True
                 logger.warning(f"Supabase insert_temperature_row HTTP {resp.status_code}: {resp.text}")
         except Exception as e:
             logger.error(f"Erreur Supabase insert_temperature_row: {e}")
+        return False
+
+    async def delete_temperature_row(self, row_id: str) -> bool:
+        if not self.enabled:
+            return False
+        # Supporte suppression par id numérique ou par recorded_at
+        if str(row_id).isdigit():
+            query = f"id=eq.{row_id}"
+        else:
+            query = f"recorded_at=eq.{row_id}"
+        endpoint = f"{self.url}/rest/v1/temperature_logs?{query}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.delete(endpoint, headers=self._headers())
+                if resp.status_code in (200, 204):
+                    return True
+                logger.warning(f"Supabase delete_temperature_row HTTP {resp.status_code}: {resp.text}")
+        except Exception as e:
+            logger.error(f"Erreur Supabase delete_temperature_row: {e}")
         return False
 
     async def get_temperature_rows(self, limit: int = 100) -> List[Dict[str, Any]]:

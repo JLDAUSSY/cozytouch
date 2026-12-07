@@ -193,6 +193,26 @@ class AutomationManager:
         if self.supabase.enabled:
             await self.supabase.insert_temperature_row(row)
 
+    async def delete_temperature_row(self, row_id: str) -> bool:
+        # Suppression locale
+        if os.path.exists(TEMP_HISTORY_FILE):
+            try:
+                with open(TEMP_HISTORY_FILE, "r", encoding="utf-8") as f:
+                    history = json.load(f)
+                new_history = [
+                    r for r in history
+                    if str(r.get("id", "")) != str(row_id) and str(r.get("recorded_at", "")) != str(row_id)
+                ]
+                with open(TEMP_HISTORY_FILE, "w", encoding="utf-8") as f:
+                    json.dump(new_history, f, indent=2, ensure_ascii=False)
+            except Exception as e:
+                logger.error(f"Erreur suppression locale: {e}")
+
+        # Suppression Supabase
+        if self.supabase.enabled:
+            return await self.supabase.delete_temperature_row(row_id)
+        return True
+
     async def fetch_devices(self) -> List[Dict[str, Any]]:
         email = self.config.get("email")
         password = self.config.get("password")
@@ -284,6 +304,7 @@ class AutomationManager:
                 "rdc_cuisine": None,
                 "tempo_color": None,
                 "action_taken": "Aucune (T° normale)",
+                "readings": {},
             }
 
             cold_heaters: List[Dict[str, Any]] = []
@@ -311,6 +332,7 @@ class AutomationManager:
                     self.log("WARNING", f"Radiateur '{label}' : température indisponible.")
                     continue
 
+                row["readings"][label] = temp
                 self.log("INFO", f"🌡️ '{label}' : {temp}°C (seuil ≤ {threshold}°C)")
 
                 if temp <= threshold:
