@@ -62,7 +62,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "check_interval_days": 1,         # Vérification tous les n jours (1 = tous les jours)
     "check_hour": 23,                 # Heure de relevé & début de chauffe (23h00)
     "night_end_hour": 6,              # Heure d'extinction le lendemain (06h00)
-    "heating_mode_on": "eco",         # Mode lors de la chauffe (Eco)
+    "heating_mode_on": "basic",       # Mode lors de la chauffe (basic + consigne 7°C)
+    "target_temp_on": 7.0,            # Température cible en mode basic (°C)
     "heating_mode_off": "off",        # Extinction complète
     "ntfy_topic": os.environ.get("NTFY_TOPIC", ""),
     "pwa_url": os.environ.get("PWA_URL", ""),
@@ -388,16 +389,18 @@ class AutomationManager:
                 await self.save_config()
                 return
 
-            # Jour Bleu ou Blanc -> Allumage en mode Eco jusqu'à 06h00 le lendemain
-            mode_on = self.config.get("heating_mode_on", "eco")
+            # Jour Bleu ou Blanc -> Allumage (mode basic à 7°C par défaut) jusqu'à 06h00 le lendemain
+            mode_on = self.config.get("heating_mode_on", "basic")
+            target_temp = float(self.config.get("target_temp_on", 7.0))
+            mode_desc = f"{mode_on} {target_temp}°C" if mode_on == "basic" else mode_on
             stop_dt = self._compute_stop_time(now)
             activated = []
 
             for item in cold_heaters:
-                ok = await self.client.set_heating_mode(item["deviceURL"], mode_on)
+                ok = await self._turn_on_heater(item["deviceURL"])
                 if ok:
                     activated.append(item["deviceURL"])
-                    self.log("INFO", f"🔥 '{item['label']}' allumé en mode '{mode_on}' jusqu'à {stop_dt.strftime('%H:%M')}.")
+                    self.log("INFO", f"🔥 '{item['label']}' allumé ({mode_desc}) jusqu'à {stop_dt.strftime('%H:%M')}.")
                 else:
                     self.log("ERROR", f"❌ Échec allumage pour '{item['label']}'.")
 
@@ -406,14 +409,21 @@ class AutomationManager:
                     "deviceURLs": activated,
                     "started_at": now.isoformat(),
                     "stop_at": stop_dt.isoformat(),
-                    "mode": mode_on,
+                    "mode": mode_desc,
                 }
-                row["action_taken"] = f"Allumé ({mode_on}) jusqu'à {stop_dt.strftime('%H:%M')}"
+                row["action_taken"] = f"Allumé ({mode_desc}) jusqu'à {stop_dt.strftime('%H:%M')}"
             else:
                 row["action_taken"] = "Échec commande Cozytouch"
 
             await self._save_temperature_row(row)
             await self.save_config()
+
+    async def _turn_on_heater(self, device_url: str) -> bool:
+        mode_on = self.config.get("heating_mode_on", "basic")
+        if mode_on == "basic":
+            target_temp = float(self.config.get("target_temp_on", 7.0))
+            return await self.client.turn_on_basic(device_url, target_temp)
+        return await self.client.set_heating_mode(device_url, mode_on)
 
     async def check_and_stop_active_heating(self):
         """Éteint les radiateurs dès que l'heure de fin (06h00) est atteinte."""
@@ -442,20 +452,22 @@ class AutomationManager:
             await self.save_config()
 
     async def force_heat_eco_now(self):
-        """Permet à l'utilisateur de forcer l'allumage en mode Eco (ex: suite à alerte jour rouge)."""
+        """Permet à l'utilisateur de forcer l'allumage (ex: suite à alerte jour rouge)."""
         selected_urls = self.config.get("selected_device_urls", [])
         if not selected_urls:
             raise ValueError("Aucun radiateur sélectionné.")
 
         now = now_paris()
-        mode_on = self.config.get("heating_mode_on", "eco")
+        mode_on = self.config.get("heating_mode_on", "basic")
+        target_temp = float(self.config.get("target_temp_on", 7.0))
+        mode_desc = f"{mode_on} {target_temp}°C" if mode_on == "basic" else mode_on
         stop_dt = self._compute_stop_time(now)
 
-        self.log("ALERT", f"🔥 ALLUMAGE FORCÉ MANUEL : Passage en mode '{mode_on}' jusqu'à {stop_dt.strftime('%H:%M')}...")
+        self.log("ALERT", f"🔥 ALLUMAGE FORCÉ MANUEL : Passage en '{mode_desc}' jusqu'à {stop_dt.strftime('%H:%M')}...")
 
         activated = []
         for url in selected_urls:
-            if await self.client.set_heating_mode(url, mode_on):
+            if await self._turn_on_heater(url):
                 activated.append(url)
 
         if activated:
@@ -463,7 +475,7 @@ class AutomationManager:
                 "deviceURLs": activated,
                 "started_at": now.isoformat(),
                 "stop_at": stop_dt.isoformat(),
-                "mode": mode_on,
+                "mode": mode_desc,
                 "forced": True,
             }
             await self.save_config()

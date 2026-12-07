@@ -353,6 +353,40 @@ class CozytouchClient:
             logger.error(f"Exception lors de l'envoi de la commande à {device_url}: {e}")
             return False
 
+    async def turn_on_basic(self, device_url: str, temperature: float = 7.0) -> bool:
+        """
+        Allume le radiateur en mode 'basic' avec une consigne de température (ex: 7.0°C).
+        Repli automatique sur 'manual' si le modèle n'accepte pas 'basic'.
+        """
+        session = await self._get_session()
+        exec_url = f"{self.base_url}/exec/apply"
+        temp_val = float(temperature)
+
+        for op_mode in ("basic", "manual"):
+            payload = {
+                "label": f"Cozytouch-PWA {op_mode} {temp_val}C",
+                "actions": [
+                    {
+                        "deviceURL": device_url,
+                        "commands": [
+                            {"name": "setOperatingMode", "parameters": [op_mode]},
+                            {"name": "setTargetTemperature", "parameters": [temp_val]},
+                        ],
+                    }
+                ],
+            }
+            try:
+                resp = await session.post(exec_url, json=payload)
+                if resp.status_code in [200, 201]:
+                    logger.info(f"Allumage '{op_mode}' à {temp_val}°C réussi pour {device_url}")
+                    return True
+                logger.warning(f"Échec '{op_mode}' ({resp.status_code}) pour {device_url}: {resp.text}")
+            except Exception as e:
+                logger.error(f"Exception turn_on_basic ({op_mode}) pour {device_url}: {e}")
+
+        # Dernier repli : mode hors-gel si setOperatingMode refusé
+        return await self.set_heating_mode(device_url, "frostprotection")
+
     async def set_target_temperature(self, device_url: str, temperature: float) -> bool:
         """Pour les radiateurs acceptant une consigne numérique en degrés."""
         session = await self._get_session()
