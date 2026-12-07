@@ -210,6 +210,26 @@ async function refreshDevices() {
   await loadDevices();
 }
 
+function scrollHistory(dx) {
+  const el = document.getElementById('history-scroll-container');
+  if (el) el.scrollBy({ left: dx, behavior: 'smooth' });
+}
+
+async function deleteHistoryRow(rowId) {
+  if (!confirm('Supprimer cet enregistrement du tableau ?')) return;
+  try {
+    const res = await fetch(`/api/history/${encodeURIComponent(rowId)}`, { method: 'DELETE' });
+    if (res.ok) {
+      showToast('Enregistrement supprimé.', 'info');
+      await loadHistory();
+    } else {
+      showToast('Erreur lors de la suppression.', 'error');
+    }
+  } catch (e) {
+    showToast('Erreur réseau.', 'error');
+  }
+}
+
 async function loadHistory() {
   try {
     const res = await fetch('/api/history');
@@ -223,9 +243,50 @@ async function loadHistory() {
       pill.className = 'text-[10px] px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800';
     }
 
+    const legacyMap = {
+      '1er Ch à la mée': 'ch_a_la_mee',
+      '1er Ch légende hirondelles': 'ch_legende_hirondelles',
+      'RdC Ch verger': 'rdc_ch_verger',
+      'RdC Cuisine': 'rdc_cuisine',
+    };
+
+    // Construire la liste dynamique des radiateurs suivis + ceux présents dans l'historique
+    const selectedSet = new Set(currentConfig.selected_device_urls || []);
+    const radiatorCols = [];
+    for (const d of availableDevices) {
+      if (selectedSet.has(d.deviceURL) && !radiatorCols.includes(d.label)) {
+        radiatorCols.push(d.label);
+      }
+    }
+    for (const r of (data.rows || [])) {
+      const readings = r.readings || {};
+      for (const name of Object.keys(readings)) {
+        if (!radiatorCols.includes(name)) radiatorCols.push(name);
+      }
+      for (const [label, colKey] of Object.entries(legacyMap)) {
+        if (r[colKey] !== null && r[colKey] !== undefined && !radiatorCols.includes(label)) {
+          radiatorCols.push(label);
+        }
+      }
+    }
+    if (radiatorCols.length === 0) {
+      radiatorCols.push(...Object.keys(legacyMap));
+    }
+
+    const thead = document.getElementById('history-table-head');
+    thead.innerHTML = `
+      <tr class="border-b border-slate-800 text-slate-400">
+        <th class="py-2 pr-2 font-medium sticky left-0 bg-slate-900 z-10 whitespace-nowrap">Date</th>
+        ${radiatorCols.map(c => `<th class="py-2 px-2 font-medium whitespace-nowrap">${c}</th>`).join('')}
+        <th class="py-2 px-2 font-medium whitespace-nowrap">Tempo</th>
+        <th class="py-2 px-2 font-medium whitespace-nowrap">Action</th>
+        <th class="py-2 pl-2 font-medium text-right whitespace-nowrap">Suppr.</th>
+      </tr>
+    `;
+
     const tbody = document.getElementById('history-table-body');
     if (!data.rows || data.rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-slate-500">Aucun relevé enregistré.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${radiatorCols.length + 4}" class="py-4 text-center text-slate-500">Aucun relevé enregistré.</td></tr>`;
       return;
     }
 
@@ -240,17 +301,32 @@ async function loadHistory() {
       return d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     };
 
-    tbody.innerHTML = data.rows.map(r => `
-      <tr class="hover:bg-slate-800/40">
-        <td class="py-2 pr-2 whitespace-nowrap text-slate-300">${fmtDate(r.recorded_at)}</td>
-        <td class="py-2 px-1.5 font-mono">${fmtT(r.ch_a_la_mee)}</td>
-        <td class="py-2 px-1.5 font-mono">${fmtT(r.ch_legende_hirondelles)}</td>
-        <td class="py-2 px-1.5 font-mono">${fmtT(r.rdc_ch_verger)}</td>
-        <td class="py-2 px-1.5 font-mono">${fmtT(r.rdc_cuisine)}</td>
-        <td class="py-2 px-1.5">${r.tempo_color || '-'}</td>
-        <td class="py-2 pl-1.5 text-slate-400">${r.action_taken || '-'}</td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = data.rows.map(r => {
+      const readings = r.readings || {};
+      const rowKey = r.id !== undefined && r.id !== null ? r.id : r.recorded_at;
+      const cells = radiatorCols.map(colName => {
+        let v = readings[colName];
+        if (v === undefined && legacyMap[colName]) {
+          v = r[legacyMap[colName]];
+        }
+        return `<td class="py-2 px-2 font-mono whitespace-nowrap">${fmtT(v)}</td>`;
+      }).join('');
+
+      return `
+        <tr class="hover:bg-slate-800/40">
+          <td class="py-2 pr-2 whitespace-nowrap text-slate-300 sticky left-0 bg-slate-900">${fmtDate(r.recorded_at)}</td>
+          ${cells}
+          <td class="py-2 px-2 whitespace-nowrap">${r.tempo_color || '-'}</td>
+          <td class="py-2 px-2 text-slate-400 whitespace-nowrap">${r.action_taken || '-'}</td>
+          <td class="py-2 pl-2 text-right">
+            <button onclick="deleteHistoryRow('${String(rowKey).replace(/'/g, "\\'")}')" title="Supprimer"
+                    class="p-1 rounded hover:bg-red-950/60 text-slate-400 hover:text-red-400 transition">
+              🗑️
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
   } catch (e) {
     console.error('Erreur chargement historique:', e);
   }

@@ -128,36 +128,35 @@
 
     <!-- Carte 3 : Tableau Historique des Températures -->
     <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
-      <div class="flex items-center justify-between mb-3">
+      <div class="flex items-center justify-between mb-3 gap-2">
         <div class="flex items-center space-x-2">
           <span>📊</span>
           <h2 class="text-sm font-semibold text-white">Tableau des relevés</h2>
           <span id="supabase-pill" class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">Local</span>
         </div>
-        <div class="flex items-center space-x-2">
-          <button onclick="loadHistory()" class="text-xs text-slate-400 hover:text-white">Actualiser</button>
+        <div class="flex items-center space-x-1.5">
+          <button onclick="scrollHistory(-180)" title="Défiler à gauche"
+                  class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">◀</button>
+          <button onclick="scrollHistory(180)" title="Défiler à droite"
+                  class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">▶</button>
+          <button onclick="loadHistory()" class="text-xs text-slate-400 hover:text-white px-1">Actualiser</button>
           <a href="/api/history/csv" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 font-medium">
             CSV
           </a>
         </div>
       </div>
 
-      <div class="overflow-x-auto">
+      <div id="history-scroll-container" class="overflow-x-auto scroll-smooth">
         <table class="w-full text-left border-collapse text-[11px]">
-          <thead>
+          <thead id="history-table-head">
             <tr class="border-b border-slate-800 text-slate-400">
-              <th class="py-2 pr-2 font-medium">Date</th>
-              <th class="py-2 px-1.5 font-medium">1er Ch à la mée</th>
-              <th class="py-2 px-1.5 font-medium">1er Ch légende hirondelles</th>
-              <th class="py-2 px-1.5 font-medium">RdC Ch verger</th>
-              <th class="py-2 px-1.5 font-medium">RdC Cuisine</th>
-              <th class="py-2 px-1.5 font-medium">Tempo</th>
-              <th class="py-2 pl-1.5 font-medium">Action</th>
+              <th class="py-2 pr-2 font-medium sticky left-0 bg-slate-900">Date</th>
+              <th class="py-2 px-1.5 font-medium">Chargement...</th>
             </tr>
           </thead>
           <tbody id="history-table-body" class="divide-y divide-slate-800/60">
             <tr>
-              <td colspan="7" class="py-4 text-center text-slate-500">Aucun relevé enregistré pour l'instant.</td>
+              <td colspan="4" class="py-4 text-center text-slate-500">Aucun relevé enregistré pour l'instant.</td>
             </tr>
           </tbody>
         </table>
