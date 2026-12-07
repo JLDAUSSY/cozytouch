@@ -1,20 +1,52 @@
 """
-Gestionnaire d'état, de persistance et de planification automatique.
+Gestionnaire d'état, de persistance (Supabase + repli local) et d'automatisation
+Cozytouch + EDF Tempo + Notifications ntfy.sh (fuseau Europe/Paris).
 """
 
 import json
 import os
 import asyncio
+import unicodedata
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Dict, Any, List, Optional
 import logging
+
 from cozytouch_client import CozytouchClient
+from services import TempoService, NtfyService, SupabaseService
 
 logger = logging.getLogger("cozytouch_manager")
 
+PARIS_TZ = ZoneInfo("Europe/Paris")
+
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
-CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+STATE_FILE = os.path.join(DATA_DIR, "state.json")
 LOGS_FILE = os.path.join(DATA_DIR, "logs.json")
+TEMP_HISTORY_FILE = os.path.join(DATA_DIR, "temperature_history.json")
+
+TARGET_RADIATOR_COLUMNS = {
+    "1er ch a la mee": "ch_a_la_mee",
+    "1er ch legende hirondelles": "ch_legende_hirondelles",
+    "rdc ch verger": "rdc_ch_verger",
+    "rdc cuisine": "rdc_cuisine",
+}
+
+DEFAULT_RADIATOR_LABELS = [
+    "1er Ch à la mée",
+    "1er Ch légende hirondelles",
+    "RdC Ch verger",
+    "RdC Cuisine",
+]
+
+
+def now_paris() -> datetime:
+    return datetime.now(PARIS_TZ)
+
+
+def normalize_name(name: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", name or "")
+    ascii_str = "".join(c for c in nfkd if not unicodedata.combining(c))
+    return " ".join(ascii_str.lower().strip().split())
 
 
 def ensure_data_dir():
@@ -22,56 +54,99 @@ def ensure_data_dir():
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "email": "",
-    "password": "",
+    "email": os.environ.get("COZYTOUCH_EMAIL", ""),
+    "password": os.environ.get("COZYTOUCH_PASSWORD", ""),
     "selected_device_urls": [],
-    "temp_threshold": 4.0,           # Déclenchement si < 4°C
-    "duration_hours": 2.0,            # Durée de fonctionnement nocturne (m heures)
-    "check_interval_days": 2,         # Vérification tous les n jours
-    "check_hour": 18,                 # Heure du relevé (ex: 18h avant la nuit)
-    "night_start_hour": 3,            # Heure d'allumage la nuit (03:00)
-    "heating_mode_on": "comfort",     # Mode lors de la chauffe
-    "heating_mode_off": "off",        # Extinction complète à la fin des m heures
-    "enabled": True,                  # Automatisation activée
+    "temp_threshold": 3.0,            # Déclenchement si <= 3°C
+    "extreme_frost_threshold": 1.0,   # Alerte ntfy si <= 1°C en jour rouge
+    "check_interval_days": 1,         # Vérification tous les n jours (1 = tous les jours)
+    "check_hour": 23,                 # Heure de relevé & début de chauffe (23h00)
+    "night_end_hour": 6,              # Heure d'extinction le lendemain (06h00)
+    "heating_mode_on": "eco",         # Mode lors de la chauffe (Eco)
+    "heating_mode_off": "off",        # Extinction complète
+    "ntfy_topic": os.environ.get("NTFY_TOPIC", ""),
+    "pwa_url": os.environ.get("PWA_URL", ""),
+    "enabled": True,
     "last_check": None,
-    "pending_heaters": [],            # Liste des radiateurs à allumer la nuit suivante
-    "active_heating": None,           # Session de chauffe en cours
+    "active_heating": None,
+    "tempo_consecutive_failures": 0,
+    "last_tempo_color": None,
 }
 
 
 class AutomationManager:
     def __init__(self):
         ensure_data_dir()
-        self.config: Dict[str, Any] = self.load_config()
+        self.config: Dict[str, Any] = DEFAULT_CONFIG.copy()
         self.client = CozytouchClient()
+        self.supabase = SupabaseService()
         self.devices_cache: List[Dict[str, Any]] = []
+        self._check_lock = asyncio.Lock()
+        self._load_local_state()
 
-    def load_config(self) -> Dict[str, Any]:
-        if os.path.exists(CONFIG_FILE):
+    def _load_local_state(self):
+        if os.path.exists(STATE_FILE):
             try:
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                with open(STATE_FILE, "r", encoding="utf-8") as f:
                     saved = json.load(f)
-                    cfg = {**DEFAULT_CONFIG, **saved}
-                    return cfg
+                    self.config = {**DEFAULT_CONFIG, **saved}
             except Exception as e:
-                logger.error(f"Erreur chargement config: {e}")
-        return DEFAULT_CONFIG.copy()
+                logger.error(f"Erreur chargement state local: {e}")
 
-    def save_config(self, new_config: Optional[Dict[str, Any]] = None):
+        # Les variables d'environnement ont priorité si le champ est vide
+        if not self.config.get("email") and os.environ.get("COZYTOUCH_EMAIL"):
+            self.config["email"] = os.environ["COZYTOUCH_EMAIL"]
+        if not self.config.get("password") and os.environ.get("COZYTOUCH_PASSWORD"):
+            self.config["password"] = os.environ["COZYTOUCH_PASSWORD"]
+        if not self.config.get("ntfy_topic") and os.environ.get("NTFY_TOPIC"):
+            self.config["ntfy_topic"] = os.environ["NTFY_TOPIC"]
+        if not self.config.get("pwa_url") and os.environ.get("PWA_URL"):
+            self.config["pwa_url"] = os.environ["PWA_URL"]
+
+    async def init_async(self):
+        """Charge l'état depuis Supabase au démarrage et vérifie les sécurités."""
+        if self.supabase.enabled:
+            remote_state = await self.supabase.load_state()
+            if remote_state:
+                # Préserver les env vars si absentes de Supabase
+                merged = {**DEFAULT_CONFIG, **remote_state}
+                if os.environ.get("COZYTOUCH_EMAIL") and not merged.get("email"):
+                    merged["email"] = os.environ["COZYTOUCH_EMAIL"]
+                if os.environ.get("COZYTOUCH_PASSWORD") and not merged.get("password"):
+                    merged["password"] = os.environ["COZYTOUCH_PASSWORD"]
+                if os.environ.get("NTFY_TOPIC") and not merged.get("ntfy_topic"):
+                    merged["ntfy_topic"] = os.environ["NTFY_TOPIC"]
+                if os.environ.get("PWA_URL") and not merged.get("pwa_url"):
+                    merged["pwa_url"] = os.environ["PWA_URL"]
+                self.config = merged
+                self._save_local_state()
+                logger.info("État chargé depuis Supabase.")
+            else:
+                await self.supabase.save_state(self.config)
+                logger.info("État initial sauvegardé dans Supabase.")
+
+        # Sécurité au démarrage : si une chauffe était en cours et que l'heure de fin est dépassée
+        await self.check_and_stop_active_heating()
+
+    def _save_local_state(self):
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(self.config, f, indent=2, ensure_ascii=False)
+
+    async def save_config(self, new_config: Optional[Dict[str, Any]] = None):
         if new_config:
             self.config.update(new_config)
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(self.config, f, indent=2, ensure_ascii=False)
+        self._save_local_state()
+        if self.supabase.enabled:
+            await self.supabase.save_state(self.config)
 
     def log(self, level: str, message: str):
         entry = {
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "timestamp": now_paris().strftime("%Y-%m-%d %H:%M:%S"),
             "level": level,
             "message": message,
         }
         logs = self.get_logs()
         logs.insert(0, entry)
-        # Garde les 200 derniers logs
         logs = logs[:200]
         with open(LOGS_FILE, "w", encoding="utf-8") as f:
             json.dump(logs, f, indent=2, ensure_ascii=False)
@@ -86,6 +161,37 @@ class AutomationManager:
                 return []
         return []
 
+    async def get_temperature_history(self, limit: int = 100) -> List[Dict[str, Any]]:
+        if self.supabase.enabled:
+            rows = await self.supabase.get_temperature_rows(limit=limit)
+            if rows is not None:
+                return rows
+        if os.path.exists(TEMP_HISTORY_FILE):
+            try:
+                with open(TEMP_HISTORY_FILE, "r", encoding="utf-8") as f:
+                    return json.load(f)[:limit]
+            except Exception:
+                return []
+        return []
+
+    async def _save_temperature_row(self, row: Dict[str, Any]):
+        # Repli local
+        history = []
+        if os.path.exists(TEMP_HISTORY_FILE):
+            try:
+                with open(TEMP_HISTORY_FILE, "r", encoding="utf-8") as f:
+                    history = json.load(f)
+            except Exception:
+                history = []
+        history.insert(0, row)
+        history = history[:500]
+        with open(TEMP_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2, ensure_ascii=False)
+
+        # Supabase
+        if self.supabase.enabled:
+            await self.supabase.insert_temperature_row(row)
+
     async def fetch_devices(self) -> List[Dict[str, Any]]:
         email = self.config.get("email")
         password = self.config.get("password")
@@ -94,162 +200,285 @@ class AutomationManager:
         try:
             devices = await self.client.get_devices(email, password)
             self.devices_cache = devices
+
+            # Auto-sélection des 4 radiateurs cibles si aucune sélection enregistrée
+            if not self.config.get("selected_device_urls") and devices:
+                auto_selected = []
+                for d in devices:
+                    norm = normalize_name(d.get("label", ""))
+                    if norm in TARGET_RADIATOR_COLUMNS:
+                        auto_selected.append(d["deviceURL"])
+                if auto_selected:
+                    await self.save_config({"selected_device_urls": auto_selected})
+                    self.log("INFO", f"🎯 {len(auto_selected)} radiateur(s) cible(s) sélectionné(s) automatiquement.")
+
             return devices
         except Exception as e:
             self.log("ERROR", f"Échec de récupération des appareils: {e}")
             raise
 
+    def _compute_stop_time(self, start_dt: datetime) -> datetime:
+        """Calcule l'heure d'extinction (ex: 06h00 le lendemain)."""
+        end_hour = int(self.config.get("night_end_hour", 6))
+        stop_dt = start_dt.replace(hour=end_hour, minute=0, second=0, microsecond=0)
+        if stop_dt <= start_dt:
+            stop_dt += timedelta(days=1)
+        return stop_dt
+
+    async def _get_tempo_with_retries(self, allow_retries: bool = True) -> tuple[Optional[int], str]:
+        """
+        Interroge l'API Tempo. En cas d'échec et si allow_retries=True,
+        réessaie 2 fois à 5 minutes d'intervalle.
+        """
+        attempts = 3 if allow_retries else 1
+        for attempt in range(1, attempts + 1):
+            code, label = await TempoService.get_today_color()
+            if code is not None:
+                return code, label
+
+            if attempt < attempts:
+                self.log(
+                    "WARNING",
+                    f"⏳ API Tempo indisponible (tentative {attempt}/{attempts}). Nouvel essai dans 5 minutes...",
+                )
+                await asyncio.sleep(300)
+
+        return None, "Indisponible"
+
     async def run_check_cycle(self, manual: bool = False):
-        """Vérifie la température de tous les radiateurs sélectionnés."""
-        self.log("INFO", f"🔍 Début de la vérification des températures ({'Manuelle' if manual else 'Automatique'})...")
-        try:
-            devices = await self.fetch_devices()
-        except Exception as e:
-            self.log("ERROR", f"Impossible de joindre Cozytouch: {e}")
+        """
+        1. Interroge Cozytouch (lecture seule) pour récupérer les températures.
+        2. Stocke les 4 températures dans le tableau (Supabase).
+        3. Si T° <= seuil (3°C), vérifie EDF Tempo (avec 2 réessais à 5 min si échec).
+        4. Si non rouge -> allume en mode Eco jusqu'à 06h00 le lendemain.
+        5. Si rouge et T° <= 1°C -> envoie un message ntfy proposant d'allumer.
+        """
+        if self._check_lock.locked():
+            self.log("WARNING", "Une vérification est déjà en cours.")
             return
 
-        selected_urls = set(self.config.get("selected_device_urls", []))
-        if not selected_urls:
-            self.log("WARNING", "Aucun radiateur n'est sélectionné dans la configuration.")
-            return
-
-        threshold = float(self.config.get("temp_threshold", 4.0))
-        pending_list = []
-
-        for d in devices:
-            url = d.get("deviceURL")
-            if url in selected_urls:
-                label = d.get("label", url)
-                temp = d.get("currentTemperature")
-
-                if temp is None:
-                    self.log("WARNING", f"Radiateur '{label}' : Aucune température relevée actuellement.")
-                    continue
-
-                temp = float(temp)
-                self.log("INFO", f"Radiateur '{label}' : Température mesurée = {temp}°C (Seuil = {threshold}°C)")
-
-                if temp < threshold:
-                    self.log(
-                        "ALERT",
-                        f"⚠️ ALERTE : '{label}' est à {temp}°C (< {threshold}°C) ! Allumage programmé pour la nuit suivante."
-                    )
-                    pending_list.append({
-                        "deviceURL": url,
-                        "label": label,
-                        "temperature": temp,
-                        "detected_at": datetime.now().isoformat()
-                    })
-
-        self.config["pending_heaters"] = pending_list
-        self.config["last_check"] = datetime.now().isoformat()
-        self.save_config()
-
-        if pending_list:
+        async with self._check_lock:
+            now = now_paris()
             self.log(
                 "INFO",
-                f"✅ Bilan vérification : {len(pending_list)} radiateur(s) sous le seuil, en attente du déclenchement nocturne à {self.config.get('night_start_hour')}h00."
+                f"🔍 Relevé des températures ({'Manuel' if manual else 'Planifié 23h'})...",
             )
-        else:
-            self.log("INFO", "✅ Bilan vérification : Tous les radiateurs sélectionnés sont à une température normale.")
 
-    async def check_and_execute_night_heating(self):
-        """Vérifie s'il faut lancer la chauffe nocturne."""
-        now = datetime.now()
-        night_hour = int(self.config.get("night_start_hour", 3))
-        pending = self.config.get("pending_heaters", [])
-        active = self.config.get("active_heating")
+            try:
+                devices = await self.fetch_devices()
+            except Exception as e:
+                self.log("ERROR", f"Impossible de joindre Cozytouch: {e}")
+                return
 
-        # Déclenchement si l'heure correspond et qu'il y a des radiateurs en attente
-        if now.hour == night_hour and pending and not active:
-            duration = float(self.config.get("duration_hours", 2.0))
-            mode_on = self.config.get("heating_mode_on", "comfort")
-            stop_time = now + timedelta(hours=duration)
+            selected_urls = set(self.config.get("selected_device_urls", []))
+            threshold = float(self.config.get("temp_threshold", 3.0))
+            extreme_threshold = float(self.config.get("extreme_frost_threshold", 1.0))
 
-            self.log("ALERT", f"🔥 DÉCLENCHEMENT NOCTURNE : Allumage de {len(pending)} radiateur(s) pendant {duration}h (Mode: {mode_on})")
+            # Extraction des températures pour le tableau et détection des pièces froides
+            row: Dict[str, Any] = {
+                "recorded_at": now.isoformat(),
+                "ch_a_la_mee": None,
+                "ch_legende_hirondelles": None,
+                "rdc_ch_verger": None,
+                "rdc_cuisine": None,
+                "tempo_color": None,
+                "action_taken": "Aucune (T° normale)",
+            }
 
-            activated_urls = []
-            for item in pending:
-                url = item["deviceURL"]
-                label = item.get("label", url)
-                ok = await self.client.set_heating_mode(url, mode_on)
+            cold_heaters: List[Dict[str, Any]] = []
+            extreme_cold_heaters: List[Dict[str, Any]] = []
+
+            for d in devices:
+                url = d.get("deviceURL")
+                label = d.get("label", url)
+                norm = normalize_name(label)
+                temp = d.get("currentTemperature")
+
+                if temp is not None:
+                    temp = float(temp)
+                    if norm in TARGET_RADIATOR_COLUMNS:
+                        col = TARGET_RADIATOR_COLUMNS[norm]
+                        row[col] = temp
+
+                # Vérification uniquement sur les radiateurs surveillés (sélectionnés)
+                if selected_urls and url not in selected_urls:
+                    continue
+                if not selected_urls and norm not in TARGET_RADIATOR_COLUMNS:
+                    continue
+
+                if temp is None:
+                    self.log("WARNING", f"Radiateur '{label}' : température indisponible.")
+                    continue
+
+                self.log("INFO", f"🌡️ '{label}' : {temp}°C (seuil ≤ {threshold}°C)")
+
+                if temp <= threshold:
+                    cold_heaters.append({"deviceURL": url, "label": label, "temperature": temp})
+                if temp <= extreme_threshold:
+                    extreme_cold_heaters.append({"deviceURL": url, "label": label, "temperature": temp})
+
+            # Mise à jour date dernier relevé
+            self.config["last_check"] = now.isoformat()
+
+            if not cold_heaters:
+                await self._save_temperature_row(row)
+                await self.save_config()
+                self.log("INFO", "✅ Toutes les pièces sont au-dessus du seuil. Radiateurs laissés éteints.")
+                return
+
+            # Au moins une pièce est <= 3°C : vérification Tempo EDF
+            cold_names = ", ".join(f"{h['label']} ({h['temperature']}°C)" for h in cold_heaters)
+            self.log("ALERT", f"❄️ Seuil atteint pour : {cold_names}. Vérification EDF Tempo...")
+
+            code_jour, tempo_label = await self._get_tempo_with_retries(allow_retries=not manual)
+            row["tempo_color"] = tempo_label
+
+            if code_jour is None:
+                # Échec après les 2 réessais
+                failures = int(self.config.get("tempo_consecutive_failures", 0)) + 1
+                self.config["tempo_consecutive_failures"] = failures
+                row["action_taken"] = f"API Tempo HS (échec {failures}j)"
+                await self._save_temperature_row(row)
+                await self.save_config()
+
+                self.log("ERROR", f"❌ API Tempo sans réponse après réessais ({failures} jour(s) de suite). Attente jusqu'à demain.")
+
+                if failures >= 2:
+                    await NtfyService.send(
+                        topic=self.config.get("ntfy_topic", ""),
+                        title="Cozytouch : API Tempo muette (2 jours)",
+                        message=(
+                            f"L'API EDF Tempo n'a pas répondu depuis {failures} jours consécutifs.\n"
+                            f"Pièces froides détectées : {cold_names}.\n"
+                            f"Aucun radiateur n'a été allumé automatiquement."
+                        ),
+                        priority="high",
+                        tags="warning,zap",
+                        click_url=self.config.get("pwa_url") or None,
+                    )
+                return
+
+            # API Tempo OK -> réinitialisation du compteur d'échecs
+            self.config["tempo_consecutive_failures"] = 0
+            self.config["last_tempo_color"] = tempo_label
+
+            if code_jour == 3:
+                # Jour ROUGE -> pas d'allumage automatique
+                row["action_taken"] = "Jour ROUGE : laissé éteint"
+                self.log("WARNING", f"🔴 Jour Tempo ROUGE : pas d'allumage automatique pour {cold_names}.")
+
+                if extreme_cold_heaters:
+                    ext_names = ", ".join(f"{h['label']} ({h['temperature']}°C)" for h in extreme_cold_heaters)
+                    row["action_taken"] = "Jour ROUGE + Gel extrême : alerte envoyée"
+                    self.log("ALERT", f"🚨 GEL EXTRÊME (≤ {extreme_threshold}°C) en jour ROUGE : {ext_names}. Envoi notification...")
+                    await NtfyService.send(
+                        topic=self.config.get("ntfy_topic", ""),
+                        title="🚨 Gel extrême en Jour ROUGE",
+                        message=(
+                            f"Température critique détectée : {ext_names} (≤ {extreme_threshold}°C).\n"
+                            f"Aujourd'hui est un jour Tempo ROUGE : les radiateurs sont restés éteints.\n"
+                            f"Voulez-vous forcer l'allumage en mode Éco depuis l'application ?"
+                        ),
+                        priority="urgent",
+                        tags="cold_face,rotating_light",
+                        click_url=self.config.get("pwa_url") or None,
+                    )
+
+                await self._save_temperature_row(row)
+                await self.save_config()
+                return
+
+            # Jour Bleu ou Blanc -> Allumage en mode Eco jusqu'à 06h00 le lendemain
+            mode_on = self.config.get("heating_mode_on", "eco")
+            stop_dt = self._compute_stop_time(now)
+            activated = []
+
+            for item in cold_heaters:
+                ok = await self.client.set_heating_mode(item["deviceURL"], mode_on)
                 if ok:
-                    activated_urls.append(url)
-                    self.log("INFO", f"🔥 '{label}' allumé en mode '{mode_on}'.")
+                    activated.append(item["deviceURL"])
+                    self.log("INFO", f"🔥 '{item['label']}' allumé en mode '{mode_on}' jusqu'à {stop_dt.strftime('%H:%M')}.")
                 else:
-                    self.log("ERROR", f"❌ Échec de commande d'allumage pour '{label}'.")
+                    self.log("ERROR", f"❌ Échec allumage pour '{item['label']}'.")
 
-            if activated_urls:
+            if activated:
                 self.config["active_heating"] = {
-                    "deviceURLs": activated_urls,
+                    "deviceURLs": activated,
                     "started_at": now.isoformat(),
-                    "stop_at": stop_time.isoformat(),
-                    "duration_hours": duration
+                    "stop_at": stop_dt.isoformat(),
+                    "mode": mode_on,
                 }
-                # Vide la liste d'attente
-                self.config["pending_heaters"] = []
-                self.save_config()
+                row["action_taken"] = f"Allumé ({mode_on}) jusqu'à {stop_dt.strftime('%H:%M')}"
+            else:
+                row["action_taken"] = "Échec commande Cozytouch"
+
+            await self._save_temperature_row(row)
+            await self.save_config()
 
     async def check_and_stop_active_heating(self):
-        """Vérifie si la session de chauffe est terminée pour couper les radiateurs."""
+        """Éteint les radiateurs dès que l'heure de fin (06h00) est atteinte."""
         active = self.config.get("active_heating")
         if not active:
             return
 
-        now = datetime.now()
+        now = now_paris()
         stop_at = datetime.fromisoformat(active["stop_at"])
+        if stop_at.tzinfo is None:
+            stop_at = stop_at.replace(tzinfo=PARIS_TZ)
 
         if now >= stop_at:
-            mode_off = self.config.get("heating_mode_off", "frostprotection")
+            mode_off = self.config.get("heating_mode_off", "off")
             urls = active.get("deviceURLs", [])
-            duration = active.get("duration_hours", 2.0)
-
-            self.log("INFO", f"🛑 FIN DE LA PÉRIODE DE CHAUFFE ({duration}h écoulées). Extinction / Passage en mode '{mode_off}'...")
+            self.log("INFO", f"🛑 Fin de plage horaire ({stop_at.strftime('%H:%M')}). Extinction des radiateurs ({mode_off})...")
 
             for url in urls:
                 ok = await self.client.set_heating_mode(url, mode_off)
                 if ok:
-                    self.log("INFO", f"🛑 Radiateur {url} remis en mode '{mode_off}'.")
+                    self.log("INFO", f"🛑 Radiateur {url} éteint ({mode_off}).")
                 else:
-                    self.log("ERROR", f"❌ Échec remise en veille pour {url} !")
+                    self.log("ERROR", f"❌ Échec extinction pour {url} !")
 
             self.config["active_heating"] = None
-            self.save_config()
+            await self.save_config()
 
-    async def manual_heat_test(self, duration_minutes: int = 5):
-        """Permet de tester immédiatement l'allumage puis l'extinction sécurisée."""
+    async def force_heat_eco_now(self):
+        """Permet à l'utilisateur de forcer l'allumage en mode Eco (ex: suite à alerte jour rouge)."""
         selected_urls = self.config.get("selected_device_urls", [])
         if not selected_urls:
             raise ValueError("Aucun radiateur sélectionné.")
 
-        mode_on = self.config.get("heating_mode_on", "comfort")
-        self.log("INFO", f"🧪 TEST MANUEL : Allumage de {len(selected_urls)} radiateur(s) pour {duration_minutes} min...")
+        now = now_paris()
+        mode_on = self.config.get("heating_mode_on", "eco")
+        stop_dt = self._compute_stop_time(now)
 
+        self.log("ALERT", f"🔥 ALLUMAGE FORCÉ MANUEL : Passage en mode '{mode_on}' jusqu'à {stop_dt.strftime('%H:%M')}...")
+
+        activated = []
         for url in selected_urls:
-            await self.client.set_heating_mode(url, mode_on)
+            if await self.client.set_heating_mode(url, mode_on):
+                activated.append(url)
 
-        now = datetime.now()
-        self.config["active_heating"] = {
-            "deviceURLs": selected_urls,
-            "started_at": now.isoformat(),
-            "stop_at": (now + timedelta(minutes=duration_minutes)).isoformat(),
-            "duration_hours": duration_minutes / 60.0,
-            "is_test": True
-        }
-        self.save_config()
+        if activated:
+            self.config["active_heating"] = {
+                "deviceURLs": activated,
+                "started_at": now.isoformat(),
+                "stop_at": stop_dt.isoformat(),
+                "mode": mode_on,
+                "forced": True,
+            }
+            await self.save_config()
 
     async def force_stop_all(self):
         """Force l'extinction immédiate de tous les radiateurs suivis."""
         selected_urls = self.config.get("selected_device_urls", [])
-        mode_off = self.config.get("heating_mode_off", "frostprotection")
-        self.log("WARNING", f"🛑 ARRÊT FORCÉ MANUEL : Remise de tous les radiateurs en mode '{mode_off}'")
+        mode_off = self.config.get("heating_mode_off", "off")
+        self.log("WARNING", f"🛑 ARRÊT FORCÉ MANUEL : Extinction de tous les radiateurs ({mode_off})")
 
         for url in selected_urls:
             await self.client.set_heating_mode(url, mode_off)
 
         self.config["active_heating"] = None
-        self.config["pending_heaters"] = []
-        self.save_config()
+        await self.save_config()
 
 
 manager = AutomationManager()
