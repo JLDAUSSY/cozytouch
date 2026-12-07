@@ -1,9 +1,8 @@
-// Application Client PWA Cozytouch
+// Application Client PWA Cozytouch + EDF Tempo + Supabase
 
 let currentConfig = {};
 let availableDevices = [];
 
-// Enregistrement du Service Worker pour la PWA
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/static/sw.js')
@@ -23,20 +22,15 @@ function showToast(message, type = 'info') {
   }`;
   toast.innerHTML = `<span>${type === 'error' ? '⚠️' : type === 'success' ? '✅' : 'ℹ️'}</span><span>${message}</span>`;
   toast.classList.remove('hidden');
-
-  setTimeout(() => {
-    toast.classList.add('hidden');
-  }, 4000);
+  setTimeout(() => toast.classList.add('hidden'), 4000);
 }
 
-// Chargement initial
 document.addEventListener('DOMContentLoaded', async () => {
   await loadConfig();
-  await loadDevices();
-  await loadStatus();
-
-  // Actualisation toutes les 15 secondes
-  setInterval(loadStatus, 15000);
+  await Promise.all([loadDevices(), loadStatus(), loadTempo(), loadHistory()]);
+  setInterval(() => {
+    loadStatus();
+  }, 15000);
 });
 
 async function loadConfig() {
@@ -53,36 +47,61 @@ async function loadConfig() {
       }
     }
 
-    // Paramètres
     if (currentConfig.temp_threshold !== undefined) {
       document.getElementById('input-temp-threshold').value = currentConfig.temp_threshold;
       document.getElementById('val-temp-threshold').textContent = currentConfig.temp_threshold + ' °C';
     }
-
-    if (currentConfig.duration_hours !== undefined) {
-      document.getElementById('input-duration-hours').value = currentConfig.duration_hours;
-      document.getElementById('val-duration-hours').textContent = currentConfig.duration_hours + ' h';
+    if (currentConfig.extreme_frost_threshold !== undefined) {
+      document.getElementById('input-extreme-threshold').value = currentConfig.extreme_frost_threshold;
+      document.getElementById('val-extreme-threshold').textContent = currentConfig.extreme_frost_threshold + ' °C';
     }
-
-    if (currentConfig.night_start_hour !== undefined) {
-      document.getElementById('select-night-hour').value = currentConfig.night_start_hour;
-    }
-
     if (currentConfig.check_interval_days !== undefined) {
       document.getElementById('input-check-interval').value = currentConfig.check_interval_days;
-      document.getElementById('val-check-interval').textContent = currentConfig.check_interval_days;
+      document.getElementById('val-check-interval').textContent = currentConfig.check_interval_days + ' jour(s)';
     }
-
-    if (currentConfig.heating_mode_off !== undefined) {
-      document.getElementById('select-heating-off').value = currentConfig.heating_mode_off;
-    }
-
     if (currentConfig.check_hour !== undefined) {
       document.getElementById('select-check-hour').value = currentConfig.check_hour;
     }
-
+    if (currentConfig.night_end_hour !== undefined) {
+      document.getElementById('select-night-end').value = currentConfig.night_end_hour;
+    }
+    if (currentConfig.heating_mode_on !== undefined) {
+      document.getElementById('select-heating-on').value = currentConfig.heating_mode_on;
+    }
+    if (currentConfig.heating_mode_off !== undefined) {
+      document.getElementById('select-heating-off').value = currentConfig.heating_mode_off;
+    }
+    if (currentConfig.ntfy_topic !== undefined) {
+      document.getElementById('input-ntfy-topic').value = currentConfig.ntfy_topic;
+    }
+    // Pré-remplir l'URL publique si vide
+    document.getElementById('input-pwa-url').value = currentConfig.pwa_url || window.location.origin;
   } catch (e) {
     console.error('Erreur chargement config:', e);
+  }
+}
+
+async function loadTempo() {
+  const badge = document.getElementById('tempo-badge');
+  try {
+    const res = await fetch('/api/tempo');
+    const data = await res.json();
+    const code = data.codeJour;
+    if (code === 1) {
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-950 border border-sky-600 text-sky-300';
+      badge.textContent = 'Tempo: Bleu';
+    } else if (code === 2) {
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 border border-slate-300 text-slate-900';
+      badge.textContent = 'Tempo: Blanc';
+    } else if (code === 3) {
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-950 border border-red-500 text-red-300';
+      badge.textContent = 'Tempo: Rouge';
+    } else {
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 border border-slate-700 text-slate-400';
+      badge.textContent = 'Tempo: N/A';
+    }
+  } catch (e) {
+    badge.textContent = 'Tempo: Err';
   }
 }
 
@@ -102,38 +121,32 @@ async function loadDevices() {
 function renderDevices(devices) {
   const container = document.getElementById('radiators-container');
   if (!devices || devices.length === 0) {
-    container.innerHTML = `
-      <div class="text-center py-6 text-slate-500 text-xs">
-        Aucun radiateur détecté pour le moment.
-      </div>
-    `;
+    container.innerHTML = `<div class="text-center py-4 text-slate-500 text-xs">Aucun radiateur détecté.</div>`;
     return;
   }
 
   const selectedUrls = new Set(currentConfig.selected_device_urls || []);
-
   container.innerHTML = devices.map(d => {
     const isSelected = selectedUrls.has(d.deviceURL);
+    const isCold = d.currentTemperature !== null && d.currentTemperature !== undefined && parseFloat(d.currentTemperature) <= 4.0;
     const tempDisplay = d.currentTemperature !== null && d.currentTemperature !== undefined
-      ? `<span class="font-bold text-sky-400">${d.currentTemperature}°C</span>`
+      ? `<span class="font-bold ${isCold ? 'text-red-400' : 'text-sky-400'}">${d.currentTemperature}°C</span>`
       : `<span class="text-slate-500">N/A</span>`;
-
-    const modeDisplay = d.heatingMode || 'Inconnu';
 
     return `
       <label class="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800/80 hover:border-slate-700 transition cursor-pointer select-none">
         <div class="flex items-center space-x-3">
           <input type="checkbox" value="${d.deviceURL}" ${isSelected ? 'checked' : ''}
                  onchange="toggleDeviceSelection('${d.deviceURL}', this.checked)"
-                 class="w-4 h-4 rounded text-brand-600 bg-slate-900 border-slate-700 focus:ring-brand-500 focus:ring-1">
+                 class="w-4 h-4 rounded text-brand-600 bg-slate-900 border-slate-700">
           <div>
             <div class="text-xs font-semibold text-slate-200">${d.label}</div>
-            <div class="text-[10px] text-slate-500">Mode : ${modeDisplay}</div>
+            <div class="text-[10px] text-slate-500">Mode : ${d.heatingMode || 'Inconnu'}</div>
           </div>
         </div>
         <div class="text-right">
           <div class="text-xs">${tempDisplay}</div>
-          <div class="text-[10px] text-slate-500">Mesure directe</div>
+          <div class="text-[10px] text-slate-500">Mesure</div>
         </div>
       </label>
     `;
@@ -154,8 +167,7 @@ async function toggleDeviceSelection(url, isChecked) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ selected_device_urls: urls })
   });
-
-  showToast(isChecked ? 'Radiateur ajouté à la surveillance' : 'Radiateur retiré', 'info');
+  showToast(isChecked ? 'Radiateur surveillé' : 'Radiateur retiré', 'info');
 }
 
 async function handleLogin(e) {
@@ -165,7 +177,7 @@ async function handleLogin(e) {
   const btn = document.getElementById('btn-login');
 
   btn.disabled = true;
-  btn.innerHTML = `<span class="animate-spin inline-block mr-2">🔄</span> Connexion en cours...`;
+  btn.textContent = 'Connexion en cours...';
 
   try {
     const res = await fetch('/api/login', {
@@ -174,24 +186,18 @@ async function handleLogin(e) {
       body: JSON.stringify({ email, password })
     });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Échec de connexion');
 
-    if (!res.ok) {
-      throw new Error(data.detail || 'Échec de connexion');
-    }
-
-    showToast('Connexion réussie ! Radiateurs détectés.', 'success');
-    document.getElementById('auth-status-pill').textContent = 'Connecté';
-    document.getElementById('auth-status-pill').className = 'text-xs px-2 py-0.5 rounded-md bg-emerald-950 text-emerald-400 border border-emerald-800';
-
+    showToast('Connexion réussie !', 'success');
     availableDevices = data.devices;
-    renderDevices(availableDevices);
     await loadConfig();
+    renderDevices(availableDevices);
     await loadStatus();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `<span>Se connecter / Détecter mes radiateurs</span>`;
+    btn.textContent = 'Se connecter / Détecter les radiateurs';
   }
 }
 
@@ -200,21 +206,63 @@ async function refreshDevices() {
   await loadDevices();
 }
 
-async function saveSettings() {
-  const temp_threshold = parseFloat(document.getElementById('input-temp-threshold').value);
-  const duration_hours = parseFloat(document.getElementById('input-duration-hours').value);
-  const night_start_hour = parseInt(document.getElementById('select-night-hour').value);
-  const check_interval_days = parseInt(document.getElementById('input-check-interval').value);
-  const heating_mode_off = document.getElementById('select-heating-off').value;
-  const check_hour = parseInt(document.getElementById('select-check-hour').value);
+async function loadHistory() {
+  try {
+    const res = await fetch('/api/history');
+    const data = await res.json();
+    const pill = document.getElementById('supabase-pill');
+    if (data.supabase) {
+      pill.textContent = 'Supabase';
+      pill.className = 'text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800';
+    } else {
+      pill.textContent = 'Local (éphémère)';
+      pill.className = 'text-[10px] px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800';
+    }
 
+    const tbody = document.getElementById('history-table-body');
+    if (!data.rows || data.rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-slate-500">Aucun relevé enregistré.</td></tr>`;
+      return;
+    }
+
+    const fmtT = (v) => {
+      if (v === null || v === undefined) return '<span class="text-slate-500">-</span>';
+      const isCold = parseFloat(v) <= 4.0;
+      return `<span class="${isCold ? 'text-red-400 font-bold' : 'text-sky-300'}">${v}°</span>`;
+    };
+    const fmtDate = (iso) => {
+      if (!iso) return '-';
+      const d = new Date(iso);
+      return d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    };
+
+    tbody.innerHTML = data.rows.map(r => `
+      <tr class="hover:bg-slate-800/40">
+        <td class="py-2 pr-2 whitespace-nowrap text-slate-300">${fmtDate(r.recorded_at)}</td>
+        <td class="py-2 px-1.5 font-mono">${fmtT(r.ch_a_la_mee)}</td>
+        <td class="py-2 px-1.5 font-mono">${fmtT(r.ch_legende_hirondelles)}</td>
+        <td class="py-2 px-1.5 font-mono">${fmtT(r.rdc_ch_verger)}</td>
+        <td class="py-2 px-1.5 font-mono">${fmtT(r.rdc_cuisine)}</td>
+        <td class="py-2 px-1.5">${r.tempo_color || '-'}</td>
+        <td class="py-2 pl-1.5 text-slate-400">${r.action_taken || '-'}</td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    console.error('Erreur chargement historique:', e);
+  }
+}
+
+async function saveSettings() {
   const payload = {
-    temp_threshold,
-    duration_hours,
-    night_start_hour,
-    check_interval_days,
-    heating_mode_off,
-    check_hour
+    temp_threshold: parseFloat(document.getElementById('input-temp-threshold').value),
+    extreme_frost_threshold: parseFloat(document.getElementById('input-extreme-threshold').value),
+    check_interval_days: parseInt(document.getElementById('input-check-interval').value),
+    check_hour: parseInt(document.getElementById('select-check-hour').value),
+    night_end_hour: parseInt(document.getElementById('select-night-end').value),
+    heating_mode_on: document.getElementById('select-heating-on').value,
+    heating_mode_off: document.getElementById('select-heating-off').value,
+    ntfy_topic: document.getElementById('input-ntfy-topic').value.trim(),
+    pwa_url: document.getElementById('input-pwa-url').value.trim(),
   };
 
   try {
@@ -224,7 +272,7 @@ async function saveSettings() {
       body: JSON.stringify(payload)
     });
     if (res.ok) {
-      showToast('Paramètres enregistrés avec succès !', 'success');
+      showToast('Paramètres enregistrés !', 'success');
       await loadConfig();
     } else {
       showToast('Erreur lors de la sauvegarde.', 'error');
@@ -234,36 +282,44 @@ async function saveSettings() {
   }
 }
 
-async function runManualCheck() {
-  showToast('Vérification des températures en cours...', 'info');
+async function testNtfy() {
+  await saveSettings();
   try {
-    const res = await fetch('/api/action/check-now', { method: 'POST' });
+    const res = await fetch('/api/action/test-ntfy', { method: 'POST' });
+    const data = await res.json();
     if (res.ok) {
-      showToast('Vérification terminée ! Voir journal ci-dessous.', 'success');
-      await loadDevices();
-      await loadStatus();
+      showToast(data.message, 'success');
+    } else {
+      showToast(data.detail || 'Erreur test ntfy', 'error');
     }
   } catch (e) {
-    showToast('Erreur lors de la vérification.', 'error');
+    showToast('Erreur réseau', 'error');
   }
 }
 
-async function runTestHeat(minutes = 5) {
-  if (!confirm(`Voulez-vous allumer les radiateurs sélectionnés pour un test de ${minutes} minutes ?`)) {
-    return;
-  }
+async function runManualCheck() {
+  showToast('Relevé Cozytouch en cours...', 'info');
   try {
-    const res = await fetch('/api/action/test-heat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ minutes })
-    });
+    const res = await fetch('/api/action/check-now', { method: 'POST' });
+    if (res.ok) {
+      showToast('Relevé terminé !', 'success');
+      await Promise.all([loadDevices(), loadStatus(), loadHistory()]);
+    }
+  } catch (e) {
+    showToast('Erreur lors du relevé.', 'error');
+  }
+}
+
+async function forceHeatEco() {
+  if (!confirm('Allumer les radiateurs surveillés en mode Éco jusqu\'à l\'heure d\'extinction ?')) return;
+  try {
+    const res = await fetch('/api/action/force-heat', { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
       showToast(data.message, 'success');
       await loadStatus();
     } else {
-      showToast(data.detail || 'Erreur lors du test', 'error');
+      showToast(data.detail || 'Erreur', 'error');
     }
   } catch (e) {
     showToast('Erreur réseau', 'error');
@@ -274,11 +330,11 @@ async function forceStopHeating() {
   try {
     const res = await fetch('/api/action/force-stop', { method: 'POST' });
     if (res.ok) {
-      showToast('Tous les radiateurs ont été coupés !', 'info');
+      showToast('Tous les radiateurs ont été éteints !', 'info');
       await loadStatus();
     }
   } catch (e) {
-    showToast('Erreur lors de la coupure forçée.', 'error');
+    showToast('Erreur lors de l\'extinction.', 'error');
   }
 }
 
@@ -287,34 +343,20 @@ async function loadStatus() {
     const res = await fetch('/api/status');
     const data = await res.json();
 
-    // Badge statut dans l'en-tête
     const badge = document.getElementById('header-status-badge');
     const activeHeatBanner = document.getElementById('active-heat-banner');
-    const pendingHeatBanner = document.getElementById('pending-heat-banner');
 
     if (data.active_heating) {
-      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span><span class="text-orange-300">Chauffe en cours</span>`;
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span><span class="text-orange-300">Chauffe</span>`;
       activeHeatBanner.classList.remove('hidden');
-
-      const stopAt = new Date(data.active_heating.stop_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const stopAt = new Date(data.active_heating.stop_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       document.getElementById('active-heat-details').textContent =
-        `Radiateurs allumés (${data.active_heating.deviceURLs.length}). Extinction automatique à ${stopAt}.`;
+        `${data.active_heating.deviceURLs.length} radiateur(s) allumé(s). Extinction à ${stopAt}.`;
     } else {
       activeHeatBanner.classList.add('hidden');
-
-      if (data.pending_heaters && data.pending_heaters.length > 0) {
-        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span class="text-amber-300">${data.pending_heaters.length} en attente</span>`;
-        pendingHeatBanner.classList.remove('hidden');
-        document.getElementById('pending-title').textContent = `${data.pending_heaters.length} radiateur(s) sous les ${currentConfig.temp_threshold || 4}°C`;
-        document.getElementById('pending-heat-details').textContent =
-          `Allumage programmé cette nuit à ${currentConfig.night_start_hour || 3}h00 pendant ${currentConfig.duration_hours || 2}h.`;
-      } else {
-        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span class="text-emerald-300">Surveillance active</span>`;
-        pendingHeatBanner.classList.add('hidden');
-      }
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span class="text-emerald-300">Actif</span>`;
     }
 
-    // Affichage des Logs
     const logsContainer = document.getElementById('logs-list');
     if (data.logs && data.logs.length > 0) {
       logsContainer.innerHTML = data.logs.map(log => {
@@ -334,7 +376,6 @@ async function loadStatus() {
         `;
       }).join('');
     }
-
   } catch (e) {
     console.error('Erreur chargement statut:', e);
   }

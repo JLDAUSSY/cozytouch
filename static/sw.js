@@ -1,5 +1,5 @@
 // Service Worker pour Cozytouch PWA
-const CACHE_NAME = 'cozytouch-cache-v1';
+const CACHE_NAME = 'cozytouch-cache-v3';
 const ASSETS_TO_CACHE = [
   '/static/index.html',
   '/static/app.js',
