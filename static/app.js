@@ -27,7 +27,8 @@ function showToast(message, type = 'info') {
 
 document.addEventListener('DOMContentLoaded', async () => {
   await loadConfig();
-  await Promise.all([loadDevices(), loadStatus(), loadTempo(), loadHistory()]);
+  await loadDevices();
+  await Promise.all([loadStatus(), loadTempo(), loadHistory()]);
   setInterval(() => {
     loadStatus();
   }, 15000);
@@ -250,11 +251,10 @@ async function loadHistory() {
       'RdC Cuisine': 'rdc_cuisine',
     };
 
-    // Construire la liste dynamique des radiateurs suivis + ceux présents dans l'historique
-    const selectedSet = new Set(currentConfig.selected_device_urls || []);
+    // Afficher tous les radiateurs détectés (et "-" pour ceux non surveillés)
     const radiatorCols = [];
     for (const d of availableDevices) {
-      if (selectedSet.has(d.deviceURL) && !radiatorCols.includes(d.label)) {
+      if (!radiatorCols.includes(d.label)) {
         radiatorCols.push(d.label);
       }
     }
