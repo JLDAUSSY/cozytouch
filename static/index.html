@@ -33,6 +33,26 @@
       overscroll-behavior-y: none;
       -webkit-tap-highlight-color: transparent;
     }
+    .th-diag {
+      height: 96px;
+      white-space: nowrap;
+      vertical-align: bottom;
+      padding-bottom: 6px;
+      position: relative;
+      width: 34px;
+      min-width: 34px;
+    }
+    .th-diag > div {
+      transform: translate(10px, -2px) rotate(-45deg);
+      transform-origin: bottom left;
+      width: 22px;
+    }
+    .th-diag span {
+      display: inline-block;
+      font-size: 10px;
+      line-height: 1.1;
+      color: #cbd5e1;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen pb-12 font-sans selection:bg-brand-600 selection:text-white">
@@ -134,12 +154,8 @@
           <h2 class="text-sm font-semibold text-white">Tableau des relevés</h2>
           <span id="supabase-pill" class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">Local</span>
         </div>
-        <div class="flex items-center space-x-1.5">
-          <button onclick="scrollHistory(-180)" title="Défiler à gauche"
-                  class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">◀</button>
-          <button onclick="scrollHistory(180)" title="Défiler à droite"
-                  class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">▶</button>
-          <button onclick="loadHistory()" class="text-xs text-slate-400 hover:text-white px-1">Actualiser</button>
+        <div class="flex items-center space-x-2">
+          <button onclick="loadHistory()" class="text-xs text-slate-400 hover:text-white">Actualiser</button>
           <a href="/api/history/csv" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 font-medium">
             CSV
           </a>

@@ -173,6 +173,7 @@ async function toggleDeviceSelection(url, isChecked) {
     body: JSON.stringify({ selected_device_urls: urls })
   });
   showToast(isChecked ? 'Radiateur surveillé' : 'Radiateur retiré', 'info');
+  await loadHistory();
 }
 
 async function handleLogin(e) {
@@ -251,10 +252,11 @@ async function loadHistory() {
       'RdC Cuisine': 'rdc_cuisine',
     };
 
-    // Afficher tous les radiateurs détectés (et "-" pour ceux non surveillés)
+    // Option 2 : N'afficher que les radiateurs surveillés (+ ceux ayant une valeur dans l'historique)
+    const selectedSet = new Set(currentConfig.selected_device_urls || []);
     const radiatorCols = [];
     for (const d of availableDevices) {
-      if (!radiatorCols.includes(d.label)) {
+      if (selectedSet.has(d.deviceURL) && !radiatorCols.includes(d.label)) {
         radiatorCols.push(d.label);
       }
     }
@@ -276,11 +278,11 @@ async function loadHistory() {
     const thead = document.getElementById('history-table-head');
     thead.innerHTML = `
       <tr class="border-b border-slate-800 text-slate-400">
-        <th class="py-2 pr-2 font-medium sticky left-0 bg-slate-900 z-10 whitespace-nowrap">Date</th>
-        ${radiatorCols.map(c => `<th class="py-2 px-2 font-medium whitespace-nowrap">${c}</th>`).join('')}
-        <th class="py-2 px-2 font-medium whitespace-nowrap">Tempo</th>
-        <th class="py-2 px-2 font-medium whitespace-nowrap">Action</th>
-        <th class="py-2 pl-2 font-medium text-right whitespace-nowrap">Suppr.</th>
+        <th class="py-2 pr-1.5 font-medium sticky left-0 bg-slate-900 z-10 align-bottom whitespace-nowrap">Date</th>
+        ${radiatorCols.map(c => `<th class="th-diag" title="${c}"><div><span>${c}</span></div></th>`).join('')}
+        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Couleur EDF Tempo">EDF</th>
+        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Action effectuée">Act.</th>
+        <th class="py-2 pl-1 font-medium align-bottom text-right whitespace-nowrap"></th>
       </tr>
     `;
 
@@ -291,14 +293,32 @@ async function loadHistory() {
     }
 
     const fmtT = (v) => {
-      if (v === null || v === undefined) return '<span class="text-slate-500">-</span>';
+      if (v === null || v === undefined) return '<span class="text-slate-600">-</span>';
       const isCold = parseFloat(v) <= 4.0;
       return `<span class="${isCold ? 'text-red-400 font-bold' : 'text-sky-300'}">${v}°</span>`;
     };
     const fmtDate = (iso) => {
       if (!iso) return '-';
       const d = new Date(iso);
-      return d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const day = d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+      const time = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      return `<div class="leading-tight"><div>${day}</div><div class="text-[9px] text-slate-500">${time}</div></div>`;
+    };
+    const fmtTempo = (t) => {
+      if (!t) return '<span class="text-slate-600">-</span>';
+      if (t === 'Bleu') return '<span title="Tempo Bleu">🔵</span>';
+      if (t === 'Blanc') return '<span title="Tempo Blanc">⚪</span>';
+      if (t === 'Rouge') return '<span title="Tempo Rouge">🔴</span>';
+      return `<span title="${t}" class="text-[10px] text-slate-400">?</span>`;
+    };
+    const fmtAction = (a) => {
+      if (!a) return '<span class="text-slate-600">-</span>';
+      const low = a.toLowerCase();
+      if (low.includes('allumé')) return `<span title="${a}" class="cursor-help">🔥</span>`;
+      if (low.includes('gel extrême')) return `<span title="${a}" class="cursor-help">🚨</span>`;
+      if (low.includes('rouge')) return `<span title="${a}" class="cursor-help">🛑</span>`;
+      if (low.includes('hs') || low.includes('échec')) return `<span title="${a}" class="cursor-help">⚠️</span>`;
+      return `<span title="${a}" class="text-emerald-400 cursor-help">✓</span>`;
     };
 
     tbody.innerHTML = data.rows.map(r => {
@@ -309,18 +329,18 @@ async function loadHistory() {
         if (v === undefined && legacyMap[colName]) {
           v = r[legacyMap[colName]];
         }
-        return `<td class="py-2 px-2 font-mono whitespace-nowrap">${fmtT(v)}</td>`;
+        return `<td class="py-2 px-1 font-mono text-center whitespace-nowrap">${fmtT(v)}</td>`;
       }).join('');
 
       return `
         <tr class="hover:bg-slate-800/40">
-          <td class="py-2 pr-2 whitespace-nowrap text-slate-300 sticky left-0 bg-slate-900">${fmtDate(r.recorded_at)}</td>
+          <td class="py-1.5 pr-1.5 whitespace-nowrap text-slate-300 sticky left-0 bg-slate-900">${fmtDate(r.recorded_at)}</td>
           ${cells}
-          <td class="py-2 px-2 whitespace-nowrap">${r.tempo_color || '-'}</td>
-          <td class="py-2 px-2 text-slate-400 whitespace-nowrap">${r.action_taken || '-'}</td>
-          <td class="py-2 pl-2 text-right">
+          <td class="py-1.5 px-1 text-center whitespace-nowrap">${fmtTempo(r.tempo_color)}</td>
+          <td class="py-1.5 px-1 text-center whitespace-nowrap">${fmtAction(r.action_taken)}</td>
+          <td class="py-1.5 pl-1 text-right">
             <button onclick="deleteHistoryRow('${String(rowKey).replace(/'/g, "\\'")}')" title="Supprimer"
-                    class="p-1 rounded hover:bg-red-950/60 text-slate-400 hover:text-red-400 transition">
+                    class="p-1 rounded hover:bg-red-950/60 text-slate-500 hover:text-red-400 transition">
               🗑️
             </button>
           </td>
