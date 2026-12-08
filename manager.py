@@ -69,6 +69,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "pwa_url": os.environ.get("PWA_URL", ""),
     "enabled": True,
     "last_check": None,
+    "last_scheduled_check": None,
     "active_heating": None,
     "tempo_consecutive_failures": 0,
     "last_tempo_color": None,
@@ -340,8 +341,10 @@ class AutomationManager:
                 if temp <= extreme_threshold:
                     extreme_cold_heaters.append({"deviceURL": url, "label": label, "temperature": temp})
 
-            # Mise à jour date dernier relevé
+            # Mise à jour date dernier relevé (un relevé manuel ne bloque pas le relevé automatique de 23h)
             self.config["last_check"] = now.isoformat()
+            if not manual:
+                self.config["last_scheduled_check"] = now.isoformat()
 
             if not cold_heaters:
                 await self._save_temperature_row(row)

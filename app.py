@@ -34,18 +34,18 @@ async def scheduled_worker():
     # 1. Extinction à l'heure de fin (06h00 par défaut)
     await manager.check_and_stop_active_heating()
 
-    # 2. Déclenchement de l'interrogation à check_hour:00 (23h00 par défaut)
+    # 2. Déclenchement de l'interrogation pendant l'heure check_hour (23h par défaut)
     check_interval_days = int(manager.config.get("check_interval_days", 1))
     check_hour = int(manager.config.get("check_hour", 23))
-    last_check_str = manager.config.get("last_check")
+    last_sched_str = manager.config.get("last_scheduled_check")
 
-    if now.hour == check_hour and now.minute == 0:
+    if now.hour == check_hour:
         should_check = False
-        if not last_check_str:
+        if not last_sched_str:
             should_check = True
         else:
             try:
-                last_dt = datetime.fromisoformat(last_check_str)
+                last_dt = datetime.fromisoformat(last_sched_str)
                 if last_dt.tzinfo is None:
                     last_dt = last_dt.replace(tzinfo=PARIS_TZ)
                 else:
@@ -57,6 +57,7 @@ async def scheduled_worker():
                 should_check = True
 
         if should_check:
+            manager.config["last_scheduled_check"] = now.isoformat()
             logger.info("Déclenchement planifié du relevé de température (Europe/Paris)...")
             asyncio.create_task(manager.run_check_cycle(manual=False))
 
