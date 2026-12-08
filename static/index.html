@@ -217,33 +217,57 @@
       <!-- Seuil Température -->
       <div>
         <div class="flex justify-between items-center text-xs mb-1">
-          <span class="text-slate-400 font-medium">Seuil d'allumage (≤)</span>
+          <div class="flex items-center space-x-1.5">
+            <span class="text-slate-400 font-medium">Seuil d'allumage (≤)</span>
+            <button type="button" onclick="toggleInfo('info-temp-threshold')" title="Explication"
+                    class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-400 text-[10px] font-bold flex items-center justify-center border border-slate-700">i</button>
+          </div>
           <span id="val-temp-threshold" class="font-bold text-sky-400 text-sm">3.0 °C</span>
         </div>
-        <input type="range" id="input-temp-threshold" min="0" max="15" step="0.5" value="3.0"
+        <p id="info-temp-threshold" class="hidden text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-2 mb-1.5">
+          Température en dessous ou égale à laquelle le radiateur s'allume automatiquement la nuit (hors jours Tempo Rouge).
+        </p>
+        <input type="range" id="input-temp-threshold" min="0" max="15" step="0.5" value="3.0" data-prev="3.0"
                oninput="document.getElementById('val-temp-threshold').textContent = this.value + ' °C'"
+               onchange="confirmSliderChange(this, 'val-temp-threshold', ' °C', 'Seuil d\'allumage', 'déclencher la chauffe nocturne si la température relevée est inférieure ou égale à ce seuil (hors jours Tempo Rouge)')"
                class="w-full accent-brand-500 cursor-pointer">
       </div>
 
       <!-- Seuil Gel Extrême -->
       <div>
         <div class="flex justify-between items-center text-xs mb-1">
-          <span class="text-slate-400 font-medium">Alerte gel extrême jour Rouge (≤)</span>
+          <div class="flex items-center space-x-1.5">
+            <span class="text-slate-400 font-medium">Alerte gel extrême jour Rouge (≤)</span>
+            <button type="button" onclick="toggleInfo('info-extreme-threshold')" title="Explication"
+                    class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-400 text-[10px] font-bold flex items-center justify-center border border-slate-700">i</button>
+          </div>
           <span id="val-extreme-threshold" class="font-bold text-red-400 text-sm">1.0 °C</span>
         </div>
-        <input type="range" id="input-extreme-threshold" min="-5" max="5" step="0.5" value="1.0"
+        <p id="info-extreme-threshold" class="hidden text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-2 mb-1.5">
+          Température critique en dessous ou égale à laquelle vous recevez une notification ntfy les jours Tempo Rouge pour vous proposer d'allumer manuellement.
+        </p>
+        <input type="range" id="input-extreme-threshold" min="-5" max="5" step="0.5" value="1.0" data-prev="1.0"
                oninput="document.getElementById('val-extreme-threshold').textContent = this.value + ' °C'"
+               onchange="confirmSliderChange(this, 'val-extreme-threshold', ' °C', 'Alerte gel extrême', 'vous envoyer une alerte ntfy en jour Tempo Rouge si la température descend sous ce seuil')"
                class="w-full accent-red-500 cursor-pointer">
       </div>
 
       <!-- Fréquence n jours -->
       <div>
         <div class="flex justify-between items-center text-xs mb-1">
-          <span class="text-slate-400 font-medium">Interrogation tous les n jours</span>
+          <div class="flex items-center space-x-1.5">
+            <span class="text-slate-400 font-medium">Interrogation tous les n jours</span>
+            <button type="button" onclick="toggleInfo('info-check-interval')" title="Explication"
+                    class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-400 text-[10px] font-bold flex items-center justify-center border border-slate-700">i</button>
+          </div>
           <span id="val-check-interval" class="font-bold text-sky-400 text-sm">1 jour(s)</span>
         </div>
-        <input type="range" id="input-check-interval" min="1" max="14" step="1" value="1"
+        <p id="info-check-interval" class="hidden text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-2 mb-1.5">
+          Nombre de jours entre deux relevés automatiques des températures à l'heure programmée (1 = tous les jours).
+        </p>
+        <input type="range" id="input-check-interval" min="1" max="14" step="1" value="1" data-prev="1"
                oninput="document.getElementById('val-check-interval').textContent = this.value + ' jour(s)'"
+               onchange="confirmSliderChange(this, 'val-check-interval', ' jour(s)', 'Interrogation tous les n jours', 'définir la fréquence en jours entre deux relevés automatiques')"
                class="w-full accent-sky-500 cursor-pointer">
       </div>
 
@@ -290,11 +314,19 @@
       <!-- Consigne température en mode Basic -->
       <div>
         <div class="flex justify-between items-center text-xs mb-1">
-          <span class="text-slate-400 font-medium">Consigne mode Basic</span>
+          <div class="flex items-center space-x-1.5">
+            <span class="text-slate-400 font-medium">Consigne mode Basic</span>
+            <button type="button" onclick="toggleInfo('info-target-temp-on')" title="Explication"
+                    class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-400 text-[10px] font-bold flex items-center justify-center border border-slate-700">i</button>
+          </div>
           <span id="val-target-temp-on" class="font-bold text-orange-400 text-sm">7.0 °C</span>
         </div>
-        <input type="range" id="input-target-temp-on" min="5" max="19" step="0.5" value="7.0"
+        <p id="info-target-temp-on" class="hidden text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-2 mb-1.5">
+          Température cible envoyée au radiateur lorsqu'il s'allume la nuit en mode Basic (ex. 7 °C pour maintenir hors gel sans surconsommer).
+        </p>
+        <input type="range" id="input-target-temp-on" min="5" max="19" step="0.5" value="7.0" data-prev="7.0"
                oninput="document.getElementById('val-target-temp-on').textContent = this.value + ' °C'"
+               onchange="confirmSliderChange(this, 'val-target-temp-on', ' °C', 'Consigne mode Basic', 'fixer la température cible des radiateurs lorsqu\'ils s\'allument la nuit en mode Basic')"
                class="w-full accent-orange-500 cursor-pointer">
       </div>
 

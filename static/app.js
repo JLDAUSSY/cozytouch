@@ -25,6 +25,30 @@ function showToast(message, type = 'info') {
   setTimeout(() => toast.classList.add('hidden'), 4000);
 }
 
+function toggleInfo(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle('hidden');
+}
+
+function confirmSliderChange(inputEl, labelId, unit, name, purpose) {
+  const prev = inputEl.dataset.prev !== undefined ? inputEl.dataset.prev : inputEl.defaultValue;
+  const nextVal = inputEl.value;
+  if (String(nextVal) === String(prev)) return;
+
+  const ok = confirm(
+    `Attention, vous allez modifier « ${name} » qui sert à ${purpose}.\n\n` +
+    `Valeur : ${prev}${unit} ➔ ${nextVal}${unit}\n\n` +
+    `Êtes-vous certain de vouloir faire cette modification ?`
+  );
+  if (ok) {
+    inputEl.dataset.prev = nextVal;
+    document.getElementById(labelId).textContent = nextVal + unit;
+  } else {
+    inputEl.value = prev;
+    document.getElementById(labelId).textContent = prev + unit;
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   await loadConfig();
   await loadDevices();
@@ -49,15 +73,21 @@ async function loadConfig() {
     }
 
     if (currentConfig.temp_threshold !== undefined) {
-      document.getElementById('input-temp-threshold').value = currentConfig.temp_threshold;
+      const el = document.getElementById('input-temp-threshold');
+      el.value = currentConfig.temp_threshold;
+      el.dataset.prev = currentConfig.temp_threshold;
       document.getElementById('val-temp-threshold').textContent = currentConfig.temp_threshold + ' °C';
     }
     if (currentConfig.extreme_frost_threshold !== undefined) {
-      document.getElementById('input-extreme-threshold').value = currentConfig.extreme_frost_threshold;
+      const el = document.getElementById('input-extreme-threshold');
+      el.value = currentConfig.extreme_frost_threshold;
+      el.dataset.prev = currentConfig.extreme_frost_threshold;
       document.getElementById('val-extreme-threshold').textContent = currentConfig.extreme_frost_threshold + ' °C';
     }
     if (currentConfig.check_interval_days !== undefined) {
-      document.getElementById('input-check-interval').value = currentConfig.check_interval_days;
+      const el = document.getElementById('input-check-interval');
+      el.value = currentConfig.check_interval_days;
+      el.dataset.prev = currentConfig.check_interval_days;
       document.getElementById('val-check-interval').textContent = currentConfig.check_interval_days + ' jour(s)';
     }
     if (currentConfig.check_hour !== undefined) {
@@ -70,7 +100,9 @@ async function loadConfig() {
       document.getElementById('select-heating-on').value = currentConfig.heating_mode_on;
     }
     if (currentConfig.target_temp_on !== undefined) {
-      document.getElementById('input-target-temp-on').value = currentConfig.target_temp_on;
+      const el = document.getElementById('input-target-temp-on');
+      el.value = currentConfig.target_temp_on;
+      el.dataset.prev = currentConfig.target_temp_on;
       document.getElementById('val-target-temp-on').textContent = currentConfig.target_temp_on + ' °C';
     }
     if (currentConfig.heating_mode_off !== undefined) {
