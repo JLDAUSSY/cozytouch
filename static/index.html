@@ -177,14 +177,14 @@
 
     <!-- Carte 3 : Tableau Historique des Températures -->
     <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm">
-      <div class="flex items-center justify-between mb-3 gap-2">
+      <div class="flex flex-wrap items-center justify-between mb-3 gap-2">
         <div class="flex items-center space-x-2">
           <span>📊</span>
           <h2 class="text-sm font-semibold text-white">Tableau des relevés</h2>
           <span id="supabase-pill" class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">Local</span>
         </div>
         <div class="flex items-center space-x-2">
-          <button onclick="openChartModal()" class="text-xs px-2.5 py-1 rounded-lg bg-brand-600/20 hover:bg-brand-600/30 text-sky-300 border border-sky-700/50 font-medium">
+          <button onclick="openChartModal()" class="text-xs px-2.5 py-1 rounded-lg bg-brand-600/20 hover:bg-brand-600/30 text-sky-300 border border-sky-700/50 font-medium whitespace-nowrap">
             📈 Graphique
           </button>
           <button onclick="loadHistory()" class="text-xs text-slate-400 hover:text-white">Actualiser</button>
