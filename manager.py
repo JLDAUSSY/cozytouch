@@ -358,6 +358,9 @@ class AutomationManager:
                 return
 
             if not cold_heaters:
+                code_jour, tempo_label = await TempoService.get_today_color()
+                if code_jour is not None:
+                    row["tempo_color"] = tempo_label
                 await self._save_temperature_row(row)
                 await self.save_config()
                 self.log("INFO", "✅ Toutes les pièces sont au-dessus du seuil. Radiateurs laissés éteints.")
