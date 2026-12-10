@@ -2,6 +2,11 @@
 
 let currentConfig = {};
 let availableDevices = [];
+let historyRowsCache = [];
+let historyRadiatorCols = [];
+let chartDays = 15;
+let activeChartTab = 'gantt';
+let tempChartInstance = null;
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -295,7 +300,7 @@ async function loadHistory() {
     for (const r of (data.rows || [])) {
       const readings = r.readings || {};
       for (const name of Object.keys(readings)) {
-        if (!radiatorCols.includes(name)) radiatorCols.push(name);
+        if (!name.startsWith('__') && !radiatorCols.includes(name)) radiatorCols.push(name);
       }
       for (const [label, colKey] of Object.entries(legacyMap)) {
         if (r[colKey] !== null && r[colKey] !== undefined && !radiatorCols.includes(label)) {
@@ -306,6 +311,9 @@ async function loadHistory() {
     if (radiatorCols.length === 0) {
       radiatorCols.push(...Object.keys(legacyMap));
     }
+
+    historyRowsCache = data.rows || [];
+    historyRadiatorCols = radiatorCols;
 
     const thead = document.getElementById('history-table-head');
     thead.innerHTML = `
@@ -548,4 +556,241 @@ async function loadStatus() {
   } catch (e) {
     console.error('Erreur chargement statut:', e);
   }
+}
+
+// --- GRAPHIQUES (Frise de chauffe & Courbes de température) ---
+
+function openChartModal() {
+  document.getElementById('chart-modal').classList.remove('hidden');
+  renderCharts();
+}
+
+function closeChartModal() {
+  document.getElementById('chart-modal').classList.add('hidden');
+}
+
+function switchChartTab(tab) {
+  activeChartTab = tab;
+  const ganttView = document.getElementById('chart-gantt-view');
+  const tempView = document.getElementById('chart-temp-view');
+  const tabGantt = document.getElementById('tab-gantt');
+  const tabTemp = document.getElementById('tab-temp');
+
+  if (tab === 'gantt') {
+    ganttView.classList.remove('hidden');
+    tempView.classList.add('hidden');
+    tabGantt.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-orange-600 text-white';
+    tabTemp.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700';
+  } else {
+    ganttView.classList.add('hidden');
+    tempView.classList.remove('hidden');
+    tabTemp.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-600 text-white';
+    tabGantt.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700';
+  }
+  renderCharts();
+}
+
+function setChartDays(days) {
+  chartDays = days;
+  [7, 15, 30].forEach(d => {
+    const btn = document.getElementById(`btn-days-${d}`);
+    if (btn) {
+      btn.className = d === days
+        ? 'px-2 py-0.5 rounded bg-brand-600 text-white font-semibold'
+        : 'px-2 py-0.5 rounded bg-slate-800 text-slate-300';
+    }
+  });
+  renderCharts();
+}
+
+function getRowTemp(row, colName) {
+  const legacyMap = {
+    '1er Ch à la mée': 'ch_a_la_mee',
+    '1er Ch légende hirondelles': 'ch_legende_hirondelles',
+    'RdC Ch verger': 'rdc_ch_verger',
+    'RdC Cuisine': 'rdc_cuisine',
+  };
+  const readings = row.readings || {};
+  if (readings[colName] !== undefined && readings[colName] !== null) return parseFloat(readings[colName]);
+  if (legacyMap[colName] && row[legacyMap[colName]] !== undefined && row[legacyMap[colName]] !== null) {
+    return parseFloat(row[legacyMap[colName]]);
+  }
+  return null;
+}
+
+function wasHeaterOn(row, colName) {
+  const readings = row.readings || {};
+  if (Array.isArray(readings.__heated)) {
+    return readings.__heated.includes(colName);
+  }
+  // Déduction pour les anciens relevés
+  const action = (row.action_taken || '').toLowerCase();
+  if (!action.includes('allumé') && !action.includes('chauffe')) return false;
+  const threshold = parseFloat(currentConfig.temp_threshold ?? 3.0);
+  const t = getRowTemp(row, colName);
+  return t !== null && t <= threshold;
+}
+
+function renderCharts() {
+  const cutoff = Date.now() - chartDays * 86400 * 1000;
+  const rows = [...historyRowsCache]
+    .filter(r => r.recorded_at && new Date(r.recorded_at).getTime() >= cutoff)
+    .reverse(); // Chronologique : plus ancien -> plus récent
+
+  if (activeChartTab === 'gantt') {
+    renderGanttChart(rows);
+  } else {
+    renderTempChart(rows);
+  }
+}
+
+function renderGanttChart(rows) {
+  const container = document.getElementById('chart-gantt-view');
+  if (!rows.length || !historyRadiatorCols.length) {
+    container.innerHTML = `<div class="text-center py-8 text-slate-500 text-xs">Aucune donnée sur les ${chartDays} derniers jours.</div>`;
+    return;
+  }
+
+  const tempoDot = (t) => {
+    if (t === 'Bleu') return '<span class="inline-block w-2 h-2 rounded-full bg-sky-400" title="Tempo Bleu"></span>';
+    if (t === 'Blanc') return '<span class="inline-block w-2 h-2 rounded-full bg-slate-100" title="Tempo Blanc"></span>';
+    if (t === 'Rouge') return '<span class="inline-block w-2 h-2 rounded-full bg-red-500" title="Tempo Rouge"></span>';
+    return '<span class="inline-block w-2 h-2 rounded-full bg-slate-700"></span>';
+  };
+
+  const defaultHours = (() => {
+    const startH = parseInt(currentConfig.check_hour ?? 23);
+    const endH = parseInt(currentConfig.night_end_hour ?? 6);
+    return endH > startH ? endH - startH : 24 - startH + endH;
+  })();
+
+  const headerCells = rows.map(r => {
+    const d = new Date(r.recorded_at);
+    const lbl = d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    return `
+      <th class="px-1 py-1.5 text-center font-normal min-w-[38px]">
+        <div class="flex flex-col items-center gap-1">
+          ${tempoDot(r.tempo_color)}
+          <span class="text-[9px] text-slate-400">${lbl}</span>
+        </div>
+      </th>
+    `;
+  }).join('');
+
+  const bodyRows = historyRadiatorCols.map(rad => {
+    let totalHours = 0;
+    const cells = rows.map(r => {
+      const heated = wasHeaterOn(r, rad);
+      const t = getRowTemp(r, rad);
+      const hrs = (r.readings && r.readings.__hours) ? parseFloat(r.readings.__hours) : defaultHours;
+      if (heated) totalHours += hrs;
+
+      const dStr = new Date(r.recorded_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+      const infoText = `${dStr} • ${rad} : ${t !== null ? t + '°C' : 'N/A'} — ${heated ? '🔥 Allumé (' + hrs + 'h)' : 'Éteint'}`;
+
+      if (heated) {
+        return `
+          <td class="px-0.5 py-1.5 text-center">
+            <button type="button" onclick="showToast('${infoText.replace(/'/g, "\\'")}', 'info')"
+                    class="w-full h-6 rounded-md bg-gradient-to-r from-orange-600 to-amber-500 text-white text-[9px] font-bold shadow shadow-orange-600/30 flex items-center justify-center">
+              ${hrs}h
+            </button>
+          </td>
+        `;
+      }
+      return `
+        <td class="px-0.5 py-1.5 text-center">
+          <button type="button" onclick="showToast('${infoText.replace(/'/g, "\\'")}', 'info')"
+                  class="w-full h-6 rounded-md bg-slate-950 border border-slate-800/80 text-[9px] text-slate-600 flex items-center justify-center">
+            ${t !== null ? t + '°' : '-'}
+          </button>
+        </td>
+      `;
+    }).join('');
+
+    return `
+      <tr class="border-t border-slate-800/70">
+        <td class="py-1.5 pr-2 sticky left-0 bg-slate-900 z-10 whitespace-nowrap">
+          <div class="text-[11px] font-semibold text-slate-200">${rad}</div>
+          <div class="text-[9px] ${totalHours > 0 ? 'text-orange-400 font-semibold' : 'text-slate-500'}">Total : ${totalHours}h</div>
+        </td>
+        ${cells}
+      </tr>
+    `;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-3">
+      <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-orange-500 inline-block"></span> Chauffe commandée</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-400 inline-block"></span> Bleu</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-slate-100 inline-block"></span> Blanc</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span> Rouge</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full border-collapse">
+        <thead>
+          <tr>
+            <th class="py-1.5 pr-2 text-left text-[10px] text-slate-400 sticky left-0 bg-slate-900 z-10">Radiateur</th>
+            ${headerCells}
+          </tr>
+        </thead>
+        <tbody>
+          ${bodyRows}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderTempChart(rows) {
+  const canvas = document.getElementById('temp-chart-canvas');
+  if (tempChartInstance) {
+    tempChartInstance.destroy();
+    tempChartInstance = null;
+  }
+  if (!rows.length || typeof Chart === 'undefined') return;
+
+  const labels = rows.map(r => {
+    const d = new Date(r.recorded_at);
+    return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+  });
+
+  const palette = ['#38bdf8', '#fb923c', '#34d399', '#f472b6', '#a78bfa', '#facc15'];
+  const datasets = historyRadiatorCols.map((rad, idx) => ({
+    label: rad,
+    data: rows.map(r => getRowTemp(r, rad)),
+    borderColor: palette[idx % palette.length],
+    backgroundColor: palette[idx % palette.length],
+    tension: 0.25,
+    spanGaps: true,
+    pointRadius: 3,
+  }));
+
+  const threshold = parseFloat(currentConfig.temp_threshold ?? 3.0);
+  datasets.push({
+    label: `Seuil (${threshold}°C)`,
+    data: rows.map(() => threshold),
+    borderColor: '#ef4444',
+    borderDash: [5, 5],
+    pointRadius: 0,
+    borderWidth: 1.5,
+  });
+
+  tempChartInstance = new Chart(canvas, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          labels: { color: '#cbd5e1', font: { size: 10 } }
+        }
+      },
+      scales: {
+        x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' } },
+        y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' } }
+      }
+    }
+  });
 }
