@@ -338,10 +338,10 @@ async function loadHistory() {
     };
     const fmtTempo = (t) => {
       if (!t) return '<span class="text-slate-600">-</span>';
-      if (t === 'Bleu') return '<span title="Tempo Bleu">🔵</span>';
-      if (t === 'Blanc') return '<span title="Tempo Blanc">⚪</span>';
-      if (t === 'Rouge') return '<span title="Tempo Rouge">🔴</span>';
-      return `<span title="${t}" class="text-[10px] text-slate-400">?</span>`;
+      if (t === 'Bleu') return '<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700 text-[10px] font-semibold">Bleu</span>';
+      if (t === 'Blanc') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-900 text-[10px] font-semibold">Blanc</span>';
+      if (t === 'Rouge') return '<span class="px-1.5 py-0.5 rounded bg-red-950 text-red-300 border border-red-700 text-[10px] font-semibold">Rouge</span>';
+      return `<span class="text-[10px] text-slate-400">${t}</span>`;
     };
     const fmtAction = (a) => {
       if (!a) return '<span class="text-slate-500 text-[10px]">Rien</span>';
