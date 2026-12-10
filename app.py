@@ -184,7 +184,7 @@ async def export_history_csv():
     radiator_cols = list(legacy_map.keys())
     for r in rows:
         for name in (r.get("readings") or {}).keys():
-            if name not in radiator_cols:
+            if not name.startswith("__") and name not in radiator_cols:
                 radiator_cols.append(name)
 
     output = io.StringIO()

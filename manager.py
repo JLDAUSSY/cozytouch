@@ -443,16 +443,21 @@ class AutomationManager:
             mode_desc = f"{mode_on} {target_temp}°C" if mode_on == "basic" else mode_on
             stop_dt = self._compute_stop_time(now)
             activated = []
+            activated_labels = []
 
             for item in cold_heaters:
                 ok = await self._turn_on_heater(item["deviceURL"])
                 if ok:
                     activated.append(item["deviceURL"])
+                    activated_labels.append(item["label"])
                     self.log("INFO", f"🔥 '{item['label']}' allumé ({mode_desc}) jusqu'à {stop_dt.strftime('%H:%M')}.")
                 else:
                     self.log("ERROR", f"❌ Échec allumage pour '{item['label']}'.")
 
             if activated:
+                hours_val = round((stop_dt - now).total_seconds() / 3600.0, 1)
+                row["readings"]["__heated"] = activated_labels
+                row["readings"]["__hours"] = hours_val
                 self.config["active_heating"] = {
                     "deviceURLs": activated,
                     "started_at": now.isoformat(),
