@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, Body
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 import logging
 
@@ -95,7 +95,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR, html=True), name="static"
 
 @app.get("/")
 async def root():
-    return RedirectResponse(url="/static/index.html")
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/health")
