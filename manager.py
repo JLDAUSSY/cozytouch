@@ -71,6 +71,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "last_check": None,
     "last_scheduled_check": None,
     "active_heating": None,
+    "pending_stop_verification": None,
     "tempo_consecutive_failures": 0,
     "last_tempo_color": None,
 }
@@ -502,7 +503,79 @@ class AutomationManager:
                     self.log("ERROR", f"❌ Échec extinction pour {url} !")
 
             self.config["active_heating"] = None
+            # Programme la double vérification 5 minutes plus tard (ex: 06h05)
+            self.config["pending_stop_verification"] = {
+                "deviceURLs": urls,
+                "verify_at": (now + timedelta(minutes=5)).isoformat(),
+                "mode_off": mode_off,
+            }
             await self.save_config()
+
+    async def verify_stop_heating(self):
+        """Double vérification 5 min après 06h00 : s'assure que tous les radiateurs sont bien éteints."""
+        pending = self.config.get("pending_stop_verification")
+        if not pending:
+            return
+
+        now = now_paris()
+        verify_at = datetime.fromisoformat(pending["verify_at"])
+        if verify_at.tzinfo is None:
+            verify_at = verify_at.replace(tzinfo=PARIS_TZ)
+
+        if now < verify_at:
+            return
+
+        urls = pending.get("deviceURLs", [])
+        mode_off = pending.get("mode_off", "off")
+        self.config["pending_stop_verification"] = None
+
+        try:
+            devices = await self.fetch_devices()
+        except Exception as e:
+            self.log("ERROR", f"❌ Double vérification 06h05 impossible (Cozytouch injoignable): {e}")
+            await self.save_config()
+            await NtfyService.send(
+                topic=self.config.get("ntfy_topic", ""),
+                title="⚠️ Cozytouch : Vérification 06h05 échouée",
+                message=f"Impossible de vérifier l'extinction des radiateurs à {now.strftime('%H:%M')} : {e}",
+                priority="high",
+                tags="warning",
+                click_url=self.config.get("pwa_url") or None,
+            )
+            return
+
+        dev_by_url = {d.get("deviceURL"): d for d in devices}
+        still_on_labels = []
+        failed_labels = []
+
+        for url in urls:
+            d = dev_by_url.get(url)
+            label = d.get("label", url) if d else url
+            current_mode = (d.get("heatingMode") or "").lower() if d else ""
+            if current_mode not in ("off", "standby", mode_off.lower()):
+                still_on_labels.append(label)
+                self.log("WARNING", f"🔄 Double vérification : '{label}' encore en mode '{current_mode}', nouvel envoi '{mode_off}'...")
+                ok = await self.client.set_heating_mode(url, mode_off)
+                if not ok:
+                    failed_labels.append(label)
+
+        await self.save_config()
+
+        if failed_labels:
+            names = ", ".join(failed_labels)
+            self.log("ERROR", f"❌ Échec persistant d'extinction pour : {names}")
+            await NtfyService.send(
+                topic=self.config.get("ntfy_topic", ""),
+                title="🚨 Cozytouch : Radiateur non éteint",
+                message=f"La double vérification a échoué pour : {names}. Vérifiez l'application.",
+                priority="urgent",
+                tags="rotating_light,warning",
+                click_url=self.config.get("pwa_url") or None,
+            )
+        elif still_on_labels:
+            self.log("INFO", f"✅ Double vérification : extinction rattrapée pour {', '.join(still_on_labels)}.")
+        else:
+            self.log("INFO", "✅ Double vérification 06h05 : tous les radiateurs sont bien éteints.")
 
     async def force_heat_eco_now(self):
         """Permet à l'utilisateur de forcer l'allumage (ex: suite à alerte jour rouge)."""

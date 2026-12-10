@@ -31,8 +31,9 @@ async def scheduled_worker():
 
     now = now_paris()
 
-    # 1. Extinction à l'heure de fin (06h00 par défaut)
+    # 1. Extinction à l'heure de fin (06h00 par défaut) + double vérification à +5 min (06h05)
     await manager.check_and_stop_active_heating()
+    await manager.verify_stop_heating()
 
     # 2. Déclenchement de l'interrogation pendant l'heure check_hour (23h par défaut)
     check_interval_days = int(manager.config.get("check_interval_days", 1))
