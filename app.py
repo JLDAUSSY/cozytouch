@@ -76,6 +76,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Cozytouch Antigel Tempo PWA", lifespan=lifespan)
 
+
+@app.middleware("http")
+async def no_cache_ui_middleware(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.endswith((".html", ".js")) or path == "/":
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR, html=True), name="static")
