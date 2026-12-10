@@ -236,6 +236,14 @@ async def force_heat():
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/action/bypass")
+async def toggle_bypass(payload: dict = Body(...)):
+    enabled = bool(payload.get("enabled", True))
+    await manager.set_bypass(enabled)
+    msg = "Antigel réactivé." if enabled else "Antigel débrayé (en pause) : vous avez la main sur l'appli Cozytouch."
+    return {"status": "success", "enabled": enabled, "message": msg}
+
+
 @app.post("/api/action/force-stop")
 async def force_stop():
     await manager.force_stop_all()

@@ -346,10 +346,30 @@ class AutomationManager:
             if not manual:
                 self.config["last_scheduled_check"] = now.isoformat()
 
+            # Un relevé manuel ne déclenche JAMAIS d'allumage (lecture seule + enregistrement tableau)
+            if manual:
+                code_jour, tempo_label = await TempoService.get_today_color()
+                if code_jour is not None:
+                    row["tempo_color"] = tempo_label
+                row["action_taken"] = "Relevé manuel (Rien)"
+                await self._save_temperature_row(row)
+                await self.save_config()
+                self.log("INFO", "📊 Relevé manuel enregistré dans le tableau (aucun allumage en mode manuel).")
+                return
+
             if not cold_heaters:
                 await self._save_temperature_row(row)
                 await self.save_config()
                 self.log("INFO", "✅ Toutes les pièces sont au-dessus du seuil. Radiateurs laissés éteints.")
+                return
+
+            # Sécurité horaire stricte : aucun allumage automatique en dehors de l'heure programmée (23h)
+            check_hour = int(self.config.get("check_hour", 23))
+            if now.hour != check_hour or not self.config.get("enabled", True):
+                row["action_taken"] = "Hors plage horaire (Rien)"
+                await self._save_temperature_row(row)
+                await self.save_config()
+                self.log("WARNING", f"⏰ Allumage bloqué : hors de la plage horaire ({check_hour}h) ou antigel débrayé.")
                 return
 
             # Au moins une pièce est <= 3°C : vérification Tempo EDF
@@ -504,6 +524,17 @@ class AutomationManager:
                 "forced": True,
             }
             await self.save_config()
+
+    async def set_bypass(self, enabled: bool):
+        """Active ou désactive le mode Débrayage (pause complète de l'antigel)."""
+        self.config["enabled"] = bool(enabled)
+        if not enabled:
+            # Annule toute extinction programmée à 06h00 pour laisser la main à l'appli Cozytouch
+            self.config["active_heating"] = None
+            self.log("WARNING", "⏸️ DÉBRAYAGE ACTIVÉ : Antigel en pause. L'appli Cozytouch officielle a la main.")
+        else:
+            self.log("INFO", "▶️ ANTIGEL RÉACTIVÉ : Surveillance automatique reprise.")
+        await self.save_config()
 
     async def force_stop_all(self):
         """Force l'extinction immédiate de tous les radiateurs suivis."""
