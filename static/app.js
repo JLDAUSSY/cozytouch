@@ -312,8 +312,8 @@ async function loadHistory() {
       <tr class="border-b border-slate-800 text-slate-400">
         <th class="py-2 pr-1.5 font-medium sticky left-0 bg-slate-900 z-10 align-bottom whitespace-nowrap">Date</th>
         ${radiatorCols.map(c => `<th class="th-diag" title="${c}"><div><span>${c}</span></div></th>`).join('')}
-        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Couleur EDF Tempo">EDF</th>
-        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Action effectuée">Act.</th>
+        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Couleur EDF Tempo">EDF Tempo</th>
+        <th class="py-2 px-1 font-medium align-bottom text-center whitespace-nowrap" title="Action effectuée">Action</th>
         <th class="py-2 pl-1 font-medium align-bottom text-right whitespace-nowrap"></th>
       </tr>
     `;
@@ -344,13 +344,12 @@ async function loadHistory() {
       return `<span title="${t}" class="text-[10px] text-slate-400">?</span>`;
     };
     const fmtAction = (a) => {
-      if (!a) return '<span class="text-slate-600">-</span>';
+      if (!a) return '<span class="text-slate-500 text-[10px]">Rien</span>';
       const low = a.toLowerCase();
-      if (low.includes('allumé')) return `<span title="${a}" class="cursor-help">🔥</span>`;
-      if (low.includes('gel extrême')) return `<span title="${a}" class="cursor-help">🚨</span>`;
-      if (low.includes('rouge')) return `<span title="${a}" class="cursor-help">🛑</span>`;
-      if (low.includes('hs') || low.includes('échec')) return `<span title="${a}" class="cursor-help">⚠️</span>`;
-      return `<span title="${a}" class="text-emerald-400 cursor-help">✓</span>`;
+      if (low.includes('allumé') || low.includes('chauffe')) {
+        return `<span title="${a}" class="text-orange-400 font-semibold text-[10px] whitespace-nowrap cursor-help">🔥 Chauffe</span>`;
+      }
+      return `<span title="${a}" class="text-slate-400 text-[10px] whitespace-nowrap cursor-help">Rien</span>`;
     };
 
     tbody.innerHTML = data.rows.map(r => {
@@ -471,6 +470,29 @@ async function forceStopHeating() {
   }
 }
 
+async function setBypass(enabled) {
+  const msg = enabled
+    ? 'Réactiver la surveillance antigel automatique ?'
+    : 'Mettre l\'antigel en pause (Débrayage) pour reprendre la main avec l\'appli Cozytouch ?';
+  if (!confirm(msg)) return;
+  try {
+    const res = await fetch('/api/action/bypass', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      showToast(data.message, enabled ? 'success' : 'info');
+      await loadStatus();
+    } else {
+      showToast(data.detail || 'Erreur', 'error');
+    }
+  } catch (e) {
+    showToast('Erreur réseau', 'error');
+  }
+}
+
 async function loadStatus() {
   try {
     const res = await fetch('/api/status');
@@ -478,8 +500,22 @@ async function loadStatus() {
 
     const badge = document.getElementById('header-status-badge');
     const activeHeatBanner = document.getElementById('active-heat-banner');
+    const bypassActiveBar = document.getElementById('bypass-active-bar');
+    const bypassPausedBanner = document.getElementById('bypass-paused-banner');
 
-    if (data.active_heating) {
+    const isEnabled = data.enabled !== false;
+    if (isEnabled) {
+      bypassActiveBar.classList.remove('hidden');
+      bypassPausedBanner.classList.add('hidden');
+    } else {
+      bypassActiveBar.classList.add('hidden');
+      bypassPausedBanner.classList.remove('hidden');
+    }
+
+    if (!isEnabled) {
+      activeHeatBanner.classList.add('hidden');
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span class="text-amber-300">En pause</span>`;
+    } else if (data.active_heating) {
       badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span><span class="text-orange-300">Chauffe</span>`;
       activeHeatBanner.classList.remove('hidden');
       const stopAt = new Date(data.active_heating.stop_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
