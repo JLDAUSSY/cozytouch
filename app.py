@@ -29,6 +29,11 @@ async def scheduled_worker():
     if not manager.config.get("enabled", True):
         return
 
+    active_profile = manager.config.get("active_profile", "antigel")
+    if active_profile == "planning":
+        await manager.apply_planning_for_current_hour()
+        return
+
     now = now_paris()
 
     # 1. Extinction à l'heure de fin (06h00 par défaut) + double vérification à +5 min (06h05)
@@ -231,7 +236,40 @@ async def get_status():
         "supabase_enabled": manager.supabase.enabled,
         "logs": logs[:50],
         "enabled": manager.config.get("enabled", True),
+        "active_profile": manager.config.get("active_profile", "antigel"),
     }
+
+
+@app.get("/api/planning")
+async def get_planning():
+    return {
+        "active_profile": manager.config.get("active_profile", "antigel"),
+        "planning": manager.config.get("planning", {"temps": {}, "schedule": {}}),
+    }
+
+
+@app.post("/api/planning")
+async def save_planning(payload: dict = Body(...)):
+    planning = manager.config.setdefault("planning", {"temps": {}, "schedule": {}})
+    if "temps" in payload:
+        planning["temps"] = payload["temps"]
+    if "schedule" in payload:
+        planning["schedule"] = payload["schedule"]
+    await manager.save_config()
+    manager.log("INFO", "📅 Planning horaire enregistré.")
+    if payload.get("apply_now") and manager.config.get("active_profile") == "planning":
+        await manager.apply_planning_for_current_hour(force=True)
+    return {"status": "success", "planning": planning}
+
+
+@app.post("/api/action/profile")
+async def switch_profile(payload: dict = Body(...)):
+    profile = payload.get("profile", "antigel")
+    try:
+        await manager.set_active_profile(profile)
+        return {"status": "success", "active_profile": profile}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/action/check-now")

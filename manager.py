@@ -74,6 +74,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "pending_stop_verification": None,
     "tempo_consecutive_failures": 0,
     "last_tempo_color": None,
+    "active_profile": "antigel",      # "antigel" (absence) ou "planning" (présence)
+    "planning": {
+        "temps": {},                  # { deviceURL: { "eco": 16.0, "normal": 19.0 } }
+        "schedule": {},               # { "0".."6": { deviceURL: { "0".."23": "eco"|"normal"|"off" } } }
+        "last_applied_hour": None,
+        "last_red_alert_date": None,
+    },
 }
 
 
@@ -630,6 +637,117 @@ class AutomationManager:
 
         self.config["active_heating"] = None
         await self.save_config()
+
+    async def set_active_profile(self, profile: str):
+        if profile not in ("antigel", "planning"):
+            raise ValueError("Profil invalide")
+        self.config["active_profile"] = profile
+        if profile == "planning":
+            # Annule une éventuelle extinction antigel en cours
+            self.config["active_heating"] = None
+            self.config["pending_stop_verification"] = None
+            self.log("INFO", "📅 Passage en mode PLANNING (Présence).")
+            await self.save_config()
+            await self.apply_planning_for_current_hour(force=True)
+        else:
+            self.log("INFO", "❄️ Passage en mode ANTIGEL (Absence).")
+            await self.save_config()
+
+    async def apply_planning_for_current_hour(self, force: bool = False):
+        """Applique la programmation horaire du mode Planning et alerte ntfy si jour Rouge."""
+        if not self.config.get("enabled", True) or self.config.get("active_profile") != "planning":
+            return
+
+        now = now_paris()
+        hour_key = f"{now.date().isoformat()}_{now.hour}"
+        planning = self.config.setdefault("planning", {})
+        if not force and planning.get("last_applied_hour") == hour_key:
+            return
+
+        day_idx = str(now.weekday())  # "0" = Lundi .. "6" = Dimanche
+        hour_str = str(now.hour)
+        schedule_day = planning.get("schedule", {}).get(day_idx, {})
+        temps_map = planning.get("temps", {})
+
+        try:
+            devices = await self.fetch_devices()
+        except Exception as e:
+            self.log("ERROR", f"Planning : impossible de joindre Cozytouch: {e}")
+            return
+
+        # Vérification alerte ntfy jour Rouge (1 fois par jour)
+        await self._check_red_day_planning_alert(now, day_idx, devices, schedule_day)
+
+        applied_count = 0
+        for d in devices:
+            url = d.get("deviceURL")
+            label = d.get("label", url)
+            dev_sched = schedule_day.get(url, {})
+            slot_mode = dev_sched.get(hour_str, "off")
+
+            if slot_mode in ("eco", "normal"):
+                dev_temps = temps_map.get(url, {})
+                target_t = float(dev_temps.get(slot_mode, 16.0 if slot_mode == "eco" else 19.0))
+                ok = await self.client.turn_on_basic(url, target_t)
+                if ok:
+                    applied_count += 1
+                    self.log("INFO", f"📅 Planning ({now.hour:02d}h) : '{label}' -> {slot_mode.upper()} ({target_t}°C).")
+            else:
+                # Éteindre uniquement si le radiateur est actuellement allumé
+                current_mode = (d.get("heatingMode") or "").lower()
+                on_off = (d.get("allStates", {}).get("core:OnOffState") or "").lower()
+                if current_mode not in ("off", "standby") or on_off == "on":
+                    ok = await self.client.set_heating_mode(url, "off")
+                    if ok:
+                        applied_count += 1
+                        self.log("INFO", f"📅 Planning ({now.hour:02d}h) : '{label}' -> Éteint (off).")
+
+        planning["last_applied_hour"] = hour_key
+        await self.save_config()
+
+    async def _check_red_day_planning_alert(
+        self, now: datetime, day_idx: str, devices: List[Dict[str, Any]], schedule_day: Dict[str, Any]
+    ):
+        planning = self.config.setdefault("planning", {})
+        today_str = now.date().isoformat()
+        if planning.get("last_red_alert_date") == today_str:
+            return
+
+        code_jour, _ = await TempoService.get_today_color()
+        if code_jour != 3:
+            return
+
+        # Lister les radiateurs ayant au moins 1h programmée en eco ou normal aujourd'hui
+        scheduled_items = []
+        for d in devices:
+            url = d.get("deviceURL")
+            label = d.get("label", url)
+            dev_sched = schedule_day.get(url, {})
+            modes_found = set()
+            for h in range(24):
+                m = dev_sched.get(str(h), "off")
+                if m in ("eco", "normal"):
+                    modes_found.add("Éco" if m == "eco" else "Normal")
+            if modes_found:
+                scheduled_items.append(f"• {label} ({'/'.join(sorted(modes_found))})")
+
+        planning["last_red_alert_date"] = today_str
+        await self.save_config()
+
+        if scheduled_items:
+            summary = "\n".join(scheduled_items)
+            self.log("ALERT", f"🔴 Jour Tempo ROUGE : {len(scheduled_items)} radiateur(s) programmé(s) dans le Planning.")
+            await NtfyService.send(
+                topic=self.config.get("ntfy_topic", ""),
+                title="🔴 Jour ROUGE : Planning actif",
+                message=(
+                    f"Aujourd'hui est un jour Tempo ROUGE.\n"
+                    f"Radiateurs programmés dans votre planning :\n{summary}"
+                ),
+                priority="high",
+                tags="red_circle,thermometer",
+                click_url=self.config.get("pwa_url") or None,
+            )
 
 
 manager = AutomationManager()
