@@ -552,9 +552,11 @@ class AutomationManager:
             d = dev_by_url.get(url)
             label = d.get("label", url) if d else url
             current_mode = (d.get("heatingMode") or "").lower() if d else ""
-            if current_mode not in ("off", "standby", mode_off.lower()):
+            on_off = (d.get("allStates", {}).get("core:OnOffState") or "").lower() if d else ""
+            is_still_on = (current_mode not in ("off", "standby", mode_off.lower())) or (on_off == "on")
+            if is_still_on:
                 still_on_labels.append(label)
-                self.log("WARNING", f"🔄 Double vérification : '{label}' encore en mode '{current_mode}', nouvel envoi '{mode_off}'...")
+                self.log("WARNING", f"🔄 Double vérification : '{label}' encore actif (mode={current_mode}, onOff={on_off}), nouvel envoi '{mode_off}'...")
                 ok = await self.client.set_heating_mode(url, mode_off)
                 if not ok:
                     failed_labels.append(label)

@@ -321,31 +321,32 @@ class CozytouchClient:
         }
 
         try:
+            if mode == "off":
+                # Pour les modèles EQUATEUR 4 (sortie du mode basic) ET EMOTION 3 :
+                # on envoie setOperatingMode("off") ET setHeatingLevel("off").
+                ok_any = False
+                for cmd_name in ("setOperatingMode", "setHeatingLevel"):
+                    off_payload = {
+                        "label": f"Cozytouch-PWA Off ({cmd_name})",
+                        "actions": [
+                            {
+                                "deviceURL": device_url,
+                                "commands": [{"name": cmd_name, "parameters": ["off"]}],
+                            }
+                        ],
+                    }
+                    r = await session.post(exec_url, json=off_payload)
+                    if r.status_code in [200, 201]:
+                        ok_any = True
+                        logger.info(f"Extinction '{cmd_name}(off)' envoyée pour {device_url}")
+                    else:
+                        logger.warning(f"Extinction '{cmd_name}(off)' ({r.status_code}) pour {device_url}: {r.text}")
+                return ok_any
+
             response = await session.post(exec_url, json=payload)
             if response.status_code in [200, 201]:
                 logger.info(f"Ordre '{mode}' envoyé avec succès au radiateur {device_url}")
                 return True
-            
-            # Repli pour les radiateurs utilisant setOperatingMode pour l'extinction
-            if mode == "off":
-                fallback_payload = {
-                    "label": "Cozytouch-PWA Off Fallback",
-                    "actions": [
-                        {
-                            "deviceURL": device_url,
-                            "commands": [
-                                {
-                                    "name": "setOperatingMode",
-                                    "parameters": ["off"],
-                                }
-                            ],
-                        }
-                    ],
-                }
-                res_fb = await session.post(exec_url, json=fallback_payload)
-                if res_fb.status_code in [200, 201]:
-                    logger.info(f"Extinction 'off' réussie via setOperatingMode pour {device_url}")
-                    return True
 
             logger.error(f"Erreur d'envoi commande ({response.status_code}): {response.text}")
             return False
