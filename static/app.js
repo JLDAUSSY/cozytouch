@@ -794,3 +794,189 @@ function renderTempChart(rows) {
     }
   });
 }
+
+function loadImageAsync(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function exportChartImage() {
+  const cutoff = Date.now() - chartDays * 86400 * 1000;
+  const rows = [...historyRowsCache]
+    .filter(r => r.recorded_at && new Date(r.recorded_at).getTime() >= cutoff)
+    .reverse();
+
+  if (!rows.length) {
+    showToast('Aucune donnée à exporter.', 'warning');
+    return;
+  }
+
+  const logo = await loadImageAsync('/static/icons/jldapps-logo.png');
+  const pad = 28;
+  const headerH = 74;
+  const footerH = 38;
+
+  let bodyW = 900;
+  let bodyH = 420;
+
+  if (activeChartTab === 'gantt') {
+    const labelColW = 210;
+    const cellW = Math.max(46, Math.floor((860 - labelColW) / Math.max(rows.length, 1)));
+    bodyW = Math.max(760, labelColW + rows.length * cellW + 20);
+    bodyH = 54 + historyRadiatorCols.length * 46 + 20;
+  }
+
+  const canvas = document.createElement('canvas');
+  const scale = 2;
+  const totalW = bodyW + pad * 2;
+  const totalH = headerH + bodyH + footerH + pad;
+  canvas.width = totalW * scale;
+  canvas.height = totalH * scale;
+
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  // Fond sombre
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // En-tête : Cozytouch Antigel by JLDApps + Logo
+  let titleX = pad;
+  if (logo) {
+    const logoH = 38;
+    const logoW = (logo.width / logo.height) * logoH;
+    ctx.drawImage(logo, pad, 18, logoW, logoH);
+    titleX += logoW + 12;
+  }
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('Cozytouch Antigel by JLDApps', titleX, 36);
+
+  const subTitle = activeChartTab === 'gantt'
+    ? `Périodes de chauffe — ${chartDays} derniers jours`
+    : `Évolution des températures — ${chartDays} derniers jours`;
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px sans-serif';
+  ctx.fillText(subTitle, titleX, 54);
+
+  // Ligne de séparation
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, headerH);
+  ctx.lineTo(totalW - pad, headerH);
+  ctx.stroke();
+
+  const bodyTop = headerH + 14;
+
+  if (activeChartTab === 'gantt') {
+    const labelColW = 210;
+    const cellW = Math.max(46, Math.floor((bodyW - labelColW) / Math.max(rows.length, 1)));
+    const defaultHours = (() => {
+      const startH = parseInt(currentConfig.check_hour ?? 23);
+      const endH = parseInt(currentConfig.night_end_hour ?? 6);
+      return endH > startH ? endH - startH : 24 - startH + endH;
+    })();
+
+    // En-têtes de dates + pastilles Tempo
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('Radiateur', pad, bodyTop + 26);
+
+    rows.forEach((r, idx) => {
+      const x = pad + labelColW + idx * cellW + cellW / 2;
+      const t = r.tempo_color;
+      ctx.fillStyle = t === 'Bleu' ? '#38bdf8' : t === 'Blanc' ? '#f8fafc' : t === 'Rouge' ? '#ef4444' : '#475569';
+      ctx.beginPath();
+      ctx.arc(x, bodyTop + 10, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      const d = new Date(r.recorded_at);
+      const lbl = d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, x, bodyTop + 28);
+    });
+    ctx.textAlign = 'left';
+
+    // Lignes par radiateur
+    historyRadiatorCols.forEach((rad, rIdx) => {
+      const y = bodyTop + 44 + rIdx * 46;
+      ctx.strokeStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(pad, y - 4);
+      ctx.lineTo(totalW - pad, y - 4);
+      ctx.stroke();
+
+      let totalHours = 0;
+      rows.forEach((r, cIdx) => {
+        const heated = wasHeaterOn(r, rad);
+        const temp = getRowTemp(r, rad);
+        const hrs = (r.readings && r.readings.__hours) ? parseFloat(r.readings.__hours) : defaultHours;
+        if (heated) totalHours += hrs;
+
+        const bx = pad + labelColW + cIdx * cellW + 3;
+        const bw = cellW - 6;
+        const bh = 26;
+        const by = y + 4;
+
+        ctx.fillStyle = heated ? '#ea580c' : '#020617';
+        ctx.strokeStyle = heated ? '#f97316' : '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = heated ? '#ffffff' : '#64748b';
+        ctx.font = heated ? 'bold 10px sans-serif' : '10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(heated ? `${hrs}h` : (temp !== null ? `${temp}°` : '-'), bx + bw / 2, by + 17);
+      });
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#f1f5f9';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(rad, pad, y + 16);
+      ctx.fillStyle = totalHours > 0 ? '#fb923c' : '#64748b';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(`Total : ${totalHours}h`, pad, y + 31);
+    });
+  } else {
+    const tempCanvas = document.getElementById('temp-chart-canvas');
+    if (tempCanvas) {
+      ctx.drawImage(tempCanvas, pad, bodyTop, bodyW, bodyH - 16);
+    }
+  }
+
+  // Pied de page en bas à droite : date et heure d'enregistrement
+  const now = new Date();
+  const stamp = `Enregistré le ${now.toLocaleDateString('fr-FR')} à ${now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(stamp, totalW - pad, totalH - 14);
+  ctx.textAlign = 'left';
+
+  // Téléchargement dans le dossier Téléchargements
+  const fileStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cozytouch_graphique_${fileStamp}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Graphique téléchargé !', 'success');
+  }, 'image/png');
+}
