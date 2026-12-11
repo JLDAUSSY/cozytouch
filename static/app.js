@@ -7,6 +7,10 @@ let historyRadiatorCols = [];
 let chartDays = 15;
 let activeChartTab = 'gantt';
 let tempChartInstance = null;
+let currentTempoColor = null;
+let planningData = { temps: {}, schedule: {} };
+let selectedPlanningDay = (new Date().getDay() + 6) % 7; // 0 = Lundi .. 6 = Dimanche
+let activeProfile = 'antigel';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -57,7 +61,7 @@ function confirmSliderChange(inputEl, labelId, unit, name, purpose) {
 document.addEventListener('DOMContentLoaded', async () => {
   await loadConfig();
   await loadDevices();
-  await Promise.all([loadStatus(), loadTempo(), loadHistory()]);
+  await Promise.all([loadStatus(), loadTempo(), loadHistory(), loadPlanning()]);
   setInterval(() => {
     loadStatus();
   }, 15000);
@@ -129,6 +133,7 @@ async function loadTempo() {
     const res = await fetch('/api/tempo');
     const data = await res.json();
     const code = data.codeJour;
+    currentTempoColor = data.libelle || null;
     if (code === 1) {
       badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-950 border border-sky-600 text-sky-300';
       badge.textContent = 'Tempo: Bleu';
@@ -979,4 +984,236 @@ async function exportChartImage() {
     URL.revokeObjectURL(url);
     showToast('Graphique téléchargé !', 'success');
   }, 'image/png');
+}
+
+// --- PLANNING HORAIRE (0h-24h x Radiateurs) ---
+
+function switchMainTab(tab) {
+  const vAntigel = document.getElementById('view-antigel');
+  const vPlanning = document.getElementById('view-planning');
+  const bAntigel = document.getElementById('main-tab-antigel');
+  const bPlanning = document.getElementById('main-tab-planning');
+
+  if (tab === 'planning') {
+    vAntigel.classList.add('hidden');
+    vPlanning.classList.remove('hidden');
+    bPlanning.className = 'py-2 px-3 rounded-xl text-xs font-bold bg-brand-600 text-white shadow transition';
+    bAntigel.className = 'py-2 px-3 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 transition';
+    renderPlanningGrid();
+  } else {
+    vPlanning.classList.add('hidden');
+    vAntigel.classList.remove('hidden');
+    bAntigel.className = 'py-2 px-3 rounded-xl text-xs font-bold bg-brand-600 text-white shadow transition';
+    bPlanning.className = 'py-2 px-3 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 transition';
+  }
+}
+
+async function loadPlanning() {
+  try {
+    const res = await fetch('/api/planning');
+    const data = await res.json();
+    activeProfile = data.active_profile || 'antigel';
+    planningData = data.planning || { temps: {}, schedule: {} };
+    if (!planningData.temps) planningData.temps = {};
+    if (!planningData.schedule) planningData.schedule = {};
+    updateProfileBanner();
+    selectPlanningDay(selectedPlanningDay);
+  } catch (e) {
+    console.error('Erreur chargement planning:', e);
+  }
+}
+
+function updateProfileBanner() {
+  const statusEl = document.getElementById('planning-profile-status');
+  const btnEl = document.getElementById('btn-activate-planning');
+  if (!statusEl || !btnEl) return;
+
+  if (activeProfile === 'planning') {
+    statusEl.innerHTML = 'Mode actuel : <span class="text-emerald-400 font-bold">📅 Planning actif</span>';
+    btnEl.textContent = '❄️ Revenir en Antigel';
+    btnEl.onclick = () => activateProfile('antigel');
+    btnEl.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-700 hover:bg-sky-600 text-white transition';
+  } else {
+    statusEl.innerHTML = 'Mode actuel : <span class="text-sky-400 font-bold">❄️ Antigel (Absence)</span>';
+    btnEl.textContent = '▶️ Activer le Planning';
+    btnEl.onclick = () => activateProfile('planning');
+    btnEl.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition';
+  }
+}
+
+async function activateProfile(profile) {
+  const label = profile === 'planning' ? '📅 Planning (Présence)' : '❄️ Antigel (Absence)';
+  if (!confirm(`Basculer en mode ${label} ?`)) return;
+  try {
+    const res = await fetch('/api/action/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile })
+    });
+    if (res.ok) {
+      activeProfile = profile;
+      updateProfileBanner();
+      showToast(`Mode ${label} activé !`, 'success');
+      await loadStatus();
+    } else {
+      showToast('Erreur changement de mode.', 'error');
+    }
+  } catch (e) {
+    showToast('Erreur réseau.', 'error');
+  }
+}
+
+function selectPlanningDay(dayIdx) {
+  selectedPlanningDay = dayIdx;
+  const btns = document.querySelectorAll('#planning-day-tabs button');
+  btns.forEach(b => {
+    const d = parseInt(b.dataset.day);
+    b.className = d === dayIdx
+      ? 'py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white'
+      : 'py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700';
+  });
+  renderPlanningGrid();
+}
+
+function getPlanningTempoStyle(mode) {
+  if (!mode || mode === 'off') {
+    return 'bg-slate-950 text-slate-600 border border-slate-800/80';
+  }
+  if (currentTempoColor === 'Bleu') {
+    return 'bg-sky-600 text-white font-bold border border-sky-400';
+  }
+  if (currentTempoColor === 'Blanc') {
+    return 'bg-slate-100 text-slate-900 font-bold border border-slate-300';
+  }
+  if (currentTempoColor === 'Rouge') {
+    return 'bg-red-600 text-white font-bold border border-red-400';
+  }
+  return 'bg-brand-600 text-white font-bold border border-sky-400';
+}
+
+function renderPlanningGrid() {
+  const thead = document.getElementById('planning-table-head');
+  const tbody = document.getElementById('planning-table-body');
+  if (!thead || !tbody) return;
+
+  if (!availableDevices.length) {
+    thead.innerHTML = '';
+    tbody.innerHTML = `<tr><td class="py-6 text-center text-slate-500 text-xs">Aucun radiateur détecté. Connectez-vous dans l'onglet Antigel.</td></tr>`;
+    return;
+  }
+
+  const dayKey = String(selectedPlanningDay);
+  const daySched = planningData.schedule[dayKey] || {};
+
+  thead.innerHTML = `
+    <tr class="border-b border-slate-800 text-slate-400">
+      <th class="py-2 pr-1.5 font-medium sticky left-0 bg-slate-900 z-10 align-bottom whitespace-nowrap">Heure</th>
+      ${availableDevices.map(d => {
+        const t = planningData.temps[d.deviceURL] || { eco: 16, normal: 19 };
+        const ecoT = t.eco ?? 16;
+        const normT = t.normal ?? 19;
+        return `
+          <th class="align-bottom px-0.5 pb-1">
+            <div class="th-diag mx-auto" title="${d.label}"><div><span>${d.label}</span></div></div>
+            <button type="button" onclick="editRadiatorTemps('${d.deviceURL}', '${d.label.replace(/'/g, "\\'")}')"
+                    class="mt-1 px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9px] text-sky-300 border border-slate-700 whitespace-nowrap block mx-auto"
+                    title="Modifier Éco / Normal">
+              ${ecoT}°/${normT}°
+            </button>
+          </th>
+        `;
+      }).join('')}
+    </tr>
+  `;
+
+  let bodyHtml = '';
+  for (let h = 0; h < 24; h++) {
+    const hStr = String(h);
+    const hLabel = `${String(h).padStart(2, '0')}h–${String((h + 1) % 24).padStart(2, '0')}h`;
+    const cells = availableDevices.map(d => {
+      const devSched = daySched[d.deviceURL] || {};
+      const mode = devSched[hStr] || 'off';
+      const txt = mode === 'eco' ? 'E' : mode === 'normal' ? 'N' : '-';
+      const cls = getPlanningTempoStyle(mode);
+      return `
+        <td class="p-0.5 text-center">
+          <button type="button" onclick="cyclePlanningCell('${d.deviceURL}', ${h})"
+                  class="w-full h-6 rounded ${cls} text-[10px] transition active:scale-95">
+            ${txt}
+          </button>
+        </td>
+      `;
+    }).join('');
+
+    bodyHtml += `
+      <tr>
+        <td class="py-0.5 pr-1.5 text-[10px] font-mono text-slate-400 sticky left-0 bg-slate-900 whitespace-nowrap">${hLabel}</td>
+        ${cells}
+      </tr>
+    `;
+  }
+  tbody.innerHTML = bodyHtml;
+}
+
+function cyclePlanningCell(deviceUrl, hour) {
+  const dayKey = String(selectedPlanningDay);
+  const hStr = String(hour);
+  if (!planningData.schedule[dayKey]) planningData.schedule[dayKey] = {};
+  if (!planningData.schedule[dayKey][deviceUrl]) planningData.schedule[dayKey][deviceUrl] = {};
+
+  const cur = planningData.schedule[dayKey][deviceUrl][hStr] || 'off';
+  const next = cur === 'off' ? 'eco' : cur === 'eco' ? 'normal' : 'off';
+  planningData.schedule[dayKey][deviceUrl][hStr] = next;
+  renderPlanningGrid();
+}
+
+function editRadiatorTemps(deviceUrl, label) {
+  const cur = planningData.temps[deviceUrl] || { eco: 16, normal: 19 };
+  const ecoStr = prompt(`${label}\nTempérature ÉCO (°C, min 7°C) :`, cur.eco ?? 16);
+  if (ecoStr === null) return;
+  const normStr = prompt(`${label}\nTempérature NORMAL (°C, min 7°C) :`, cur.normal ?? 19);
+  if (normStr === null) return;
+
+  const eco = Math.max(7, Math.min(28, parseFloat(ecoStr) || 16));
+  const normal = Math.max(7, Math.min(28, parseFloat(normStr) || 19));
+  planningData.temps[deviceUrl] = { eco, normal };
+  renderPlanningGrid();
+}
+
+function copyPlanningDay() {
+  const target = document.getElementById('select-copy-target').value;
+  const srcKey = String(selectedPlanningDay);
+  const srcData = JSON.parse(JSON.stringify(planningData.schedule[srcKey] || {}));
+
+  const targetDays = target === 'weekdays'
+    ? [0, 1, 2, 3, 4]
+    : target === 'weekend'
+    ? [5, 6]
+    : [0, 1, 2, 3, 4, 5, 6];
+
+  for (const d of targetDays) {
+    planningData.schedule[String(d)] = JSON.parse(JSON.stringify(srcData));
+  }
+  showToast('Journée copiée ! N\'oubliez pas d\'enregistrer.', 'info');
+}
+
+async function savePlanning() {
+  try {
+    const res = await fetch('/api/planning', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        temps: planningData.temps,
+        schedule: planningData.schedule,
+        apply_now: true
+      })
+    });
+    if (res.ok) {
+      showToast('Planning enregistré !', 'success');
+    } else {
+      showToast('Erreur lors de la sauvegarde du planning.', 'error');
+    }
+  } catch (e) {
+    showToast('Erreur réseau.', 'error');
+  }
 }

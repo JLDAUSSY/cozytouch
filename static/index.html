@@ -118,6 +118,21 @@
       </div>
     </div>
 
+    <!-- Onglets principaux : Antigel (Absence) vs Planning (Présence) -->
+    <div class="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-2xl border border-slate-800">
+      <button id="main-tab-antigel" onclick="switchMainTab('antigel')"
+              class="py-2 px-3 rounded-xl text-xs font-bold bg-brand-600 text-white shadow transition">
+        ❄️ Antigel (Absence)
+      </button>
+      <button id="main-tab-planning" onclick="switchMainTab('planning')"
+              class="py-2 px-3 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 transition">
+        📅 Planning (Présence)
+      </button>
+    </div>
+
+    <!-- VUE 1 : ANTIGEL -->
+    <div id="view-antigel" class="space-y-4">
+
     <!-- Alerte Si Chauffe Active -->
     <div id="active-heat-banner" class="hidden rounded-2xl bg-gradient-to-r from-orange-950/80 to-red-950/80 border border-orange-600/40 p-4 shadow-lg">
       <div class="flex items-start justify-between">
@@ -400,8 +415,71 @@
       </div>
     </section>
 
+    </div><!-- fin #view-antigel -->
+
+    <!-- VUE 2 : PLANNING HORAIRE -->
+    <div id="view-planning" class="hidden space-y-4">
+
+      <!-- Bandeau Activation Planning -->
+      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div>
+          <div id="planning-profile-status" class="text-xs font-semibold text-slate-300">Mode actuel : ❄️ Antigel</div>
+          <div class="text-[11px] text-slate-400">En mode Planning, la grille horaire pilote vos radiateurs.</div>
+        </div>
+        <button id="btn-activate-planning" onclick="activateProfile('planning')"
+                class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">
+          ▶️ Activer le Planning
+        </button>
+      </section>
+
+      <!-- Grille Horaire 24h x Radiateurs -->
+      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">📅 Planning horaire (0h–24h)</h2>
+            <p class="text-[11px] text-slate-400">Touchez une case : <b>-</b> (Off) ➔ <b>E</b> (Éco) ➔ <b>N</b> (Normal). Touchez <b>16°/19°</b> pour régler un radiateur.</p>
+          </div>
+          <div class="flex items-center space-x-1.5">
+            <select id="select-copy-target" class="px-2 py-1 bg-slate-950 border border-slate-800 rounded-lg text-[11px] text-slate-200">
+              <option value="weekdays">Copier vers Lu–Ve</option>
+              <option value="weekend">Copier vers Sa–Di</option>
+              <option value="all">Copier vers 7 jours</option>
+            </select>
+            <button onclick="copyPlanningDay()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-sky-400 font-medium border border-slate-700">
+              📋 Copier
+            </button>
+          </div>
+        </div>
+
+        <!-- Sélecteur de jour -->
+        <div class="grid grid-cols-7 gap-1" id="planning-day-tabs">
+          <button onclick="selectPlanningDay(0)" data-day="0" class="py-1.5 rounded-lg text-xs font-bold bg-brand-600 text-white">Lu</button>
+          <button onclick="selectPlanningDay(1)" data-day="1" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Ma</button>
+          <button onclick="selectPlanningDay(2)" data-day="2" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Me</button>
+          <button onclick="selectPlanningDay(3)" data-day="3" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Je</button>
+          <button onclick="selectPlanningDay(4)" data-day="4" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Ve</button>
+          <button onclick="selectPlanningDay(5)" data-day="5" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Sa</button>
+          <button onclick="selectPlanningDay(6)" data-day="6" class="py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">Di</button>
+        </div>
+
+        <!-- Tableau 24h x Radiateurs -->
+        <div class="overflow-x-auto">
+          <table class="w-full border-collapse text-[11px]">
+            <thead id="planning-table-head"></thead>
+            <tbody id="planning-table-body" class="divide-y divide-slate-800/50"></tbody>
+          </table>
+        </div>
+
+        <button onclick="savePlanning()"
+                class="w-full py-2.5 px-4 bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs rounded-xl shadow transition">
+          💾 Enregistrer le planning
+        </button>
+      </section>
+
+    </div><!-- fin #view-planning -->
+
     <footer class="text-center text-[11px] text-slate-500 pt-2 pb-4">
-      Cozytouch Antigel by JLDApps • Version 2.2 (11/12/2026)
+      Cozytouch Antigel by JLDApps • Version 2.3 (11/12/2026)
     </footer>
 
   </main>
@@ -457,6 +535,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.2"></script>
+  <script src="/static/app.js?v=2.3"></script>
 </body>
 </html>
