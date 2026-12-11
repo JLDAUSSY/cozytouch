@@ -54,6 +54,17 @@
       line-height: 1.1;
       color: #cbd5e1;
     }
+    .th-vert {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
+      font-size: 10.5px;
+      line-height: 1.2;
+      color: #e2e8f0;
+      padding: 4px 2px;
+      margin: 0 auto;
+      max-height: 160px;
+    }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen pb-12 font-sans selection:bg-brand-600 selection:text-white">
@@ -440,13 +451,13 @@
             <p class="text-[11px] text-slate-400">Touchez une case : <b>-</b> (Off) ➔ <b>E</b> (Éco) ➔ <b>N</b> (Normal). Touchez <b>16°/19°</b> pour régler un radiateur.</p>
           </div>
           <div class="flex items-center space-x-1.5">
-            <select id="select-copy-target" class="px-2 py-1 bg-slate-950 border border-slate-800 rounded-lg text-[11px] text-slate-200">
-              <option value="weekdays">Copier vers Lu–Ve</option>
-              <option value="weekend">Copier vers Sa–Di</option>
-              <option value="all">Copier vers 7 jours</option>
-            </select>
-            <button onclick="copyPlanningDay()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-sky-400 font-medium border border-slate-700">
+            <button onclick="copySelectedDay()" id="btn-copy-day"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-sky-400 font-medium border border-slate-700 transition">
               📋 Copier
+            </button>
+            <button onclick="pasteToSelectedDay()" id="btn-paste-day" disabled
+                    class="px-2.5 py-1 rounded-lg bg-slate-800/50 text-xs text-slate-500 font-medium border border-slate-800 transition cursor-not-allowed">
+              📥 Coller
             </button>
           </div>
         </div>
@@ -535,6 +546,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.3"></script>
+  <script src="/static/app.js?v=2.3b"></script>
 </body>
 </html>

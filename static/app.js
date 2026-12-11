@@ -1073,6 +1073,7 @@ function selectPlanningDay(dayIdx) {
       : 'py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700';
   });
   renderPlanningGrid();
+  updateCopyPasteButtons();
 }
 
 function getPlanningTempoStyle(mode) {
@@ -1114,7 +1115,7 @@ function renderPlanningGrid() {
         const normT = t.normal ?? 19;
         return `
           <th class="align-bottom px-0.5 pb-1">
-            <div class="th-diag mx-auto" title="${d.label}"><div><span>${d.label}</span></div></div>
+            <div class="th-vert" title="${d.label}">${d.label}</div>
             <button type="button" onclick="editRadiatorTemps('${d.deviceURL}', '${d.label.replace(/'/g, "\\'")}')"
                     class="mt-1 px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9px] text-sky-300 border border-slate-700 whitespace-nowrap block mx-auto"
                     title="Modifier Éco / Normal">
@@ -1165,6 +1166,7 @@ function cyclePlanningCell(deviceUrl, hour) {
   const next = cur === 'off' ? 'eco' : cur === 'eco' ? 'normal' : 'off';
   planningData.schedule[dayKey][deviceUrl][hStr] = next;
   renderPlanningGrid();
+  updateCopyPasteButtons();
 }
 
 function editRadiatorTemps(deviceUrl, label) {
@@ -1178,23 +1180,43 @@ function editRadiatorTemps(deviceUrl, label) {
   const normal = Math.max(7, Math.min(28, parseFloat(normStr) || 19));
   planningData.temps[deviceUrl] = { eco, normal };
   renderPlanningGrid();
+  updateCopyPasteButtons();
 }
 
-function copyPlanningDay() {
-  const target = document.getElementById('select-copy-target').value;
-  const srcKey = String(selectedPlanningDay);
-  const srcData = JSON.parse(JSON.stringify(planningData.schedule[srcKey] || {}));
+let copiedDayBuffer = null;
+let copiedDaySourceIdx = null;
+const DAY_SHORT_NAMES = ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di'];
 
-  const targetDays = target === 'weekdays'
-    ? [0, 1, 2, 3, 4]
-    : target === 'weekend'
-    ? [5, 6]
-    : [0, 1, 2, 3, 4, 5, 6];
-
-  for (const d of targetDays) {
-    planningData.schedule[String(d)] = JSON.parse(JSON.stringify(srcData));
+function updateCopyPasteButtons() {
+  const pasteBtn = document.getElementById('btn-paste-day');
+  if (!pasteBtn) return;
+  if (copiedDayBuffer !== null && copiedDaySourceIdx !== null) {
+    const srcName = DAY_SHORT_NAMES[copiedDaySourceIdx];
+    const dstName = DAY_SHORT_NAMES[selectedPlanningDay];
+    pasteBtn.disabled = false;
+    pasteBtn.textContent = `📥 Coller (${srcName} ➔ ${dstName})`;
+    pasteBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-semibold transition';
+  } else {
+    pasteBtn.disabled = true;
+    pasteBtn.textContent = '📥 Coller';
+    pasteBtn.className = 'px-2.5 py-1 rounded-lg bg-slate-800/50 text-xs text-slate-500 font-medium border border-slate-800 transition cursor-not-allowed';
   }
-  showToast('Journée copiée ! N\'oubliez pas d\'enregistrer.', 'info');
+}
+
+function copySelectedDay() {
+  const srcKey = String(selectedPlanningDay);
+  copiedDayBuffer = JSON.parse(JSON.stringify(planningData.schedule[srcKey] || {}));
+  copiedDaySourceIdx = selectedPlanningDay;
+  updateCopyPasteButtons();
+  showToast(`Journée ${DAY_SHORT_NAMES[selectedPlanningDay]} copiée ! Sélectionnez un autre jour puis cliquez Coller.`, 'info');
+}
+
+function pasteToSelectedDay() {
+  if (copiedDayBuffer === null) return;
+  const dstKey = String(selectedPlanningDay);
+  planningData.schedule[dstKey] = JSON.parse(JSON.stringify(copiedDayBuffer));
+  renderPlanningGrid();
+  showToast(`Planning collé sur ${DAY_SHORT_NAMES[selectedPlanningDay]} ! Pensez à enregistrer.`, 'success');
 }
 
 async function savePlanning() {
