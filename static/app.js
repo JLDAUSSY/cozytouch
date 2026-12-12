@@ -550,9 +550,14 @@ async function loadStatus() {
           ? 'text-amber-300 bg-amber-950/10 border-amber-900/30'
           : 'text-slate-300 bg-slate-950 border-slate-900';
 
+        const parts = (log.timestamp || '').split(' ');
+        const datePart = parts[0] ? parts[0].split('-').slice(1).reverse().join('/') : '';
+        const timePart = parts[1] || log.timestamp || '';
+        const stampDisplay = datePart ? `${datePart} ${timePart}` : timePart;
+
         return `
           <div class="p-2 rounded-lg border ${color} flex items-start space-x-2">
-            <span class="text-[10px] text-slate-500 whitespace-nowrap">${log.timestamp.split(' ')[1]}</span>
+            <span class="text-[10px] text-slate-500 whitespace-nowrap">${stampDisplay}</span>
             <span class="leading-tight text-[11px]">${log.message}</span>
           </div>
         `;
