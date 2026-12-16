@@ -310,6 +310,22 @@
                class="w-full accent-red-500 cursor-pointer">
       </div>
 
+      <!-- Exclure aussi les jours Tempo Blancs -->
+      <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-1.5">
+            <span class="text-xs font-medium text-slate-200">⚪ Exclure aussi les jours Tempo Blancs</span>
+            <button type="button" onclick="toggleInfo('info-exclude-white')" title="Explication"
+                    class="w-4 h-4 rounded-full bg-slate-800 hover:bg-slate-700 text-sky-400 text-[10px] font-bold flex items-center justify-center border border-slate-700">i</button>
+          </div>
+          <input type="checkbox" id="input-exclude-white" onchange="confirmExcludeWhite(this)"
+                 class="w-4 h-4 rounded text-brand-600 bg-slate-900 border-slate-700 cursor-pointer">
+        </div>
+        <p id="info-exclude-white" class="hidden text-[11px] text-slate-300 bg-slate-900 border border-slate-800 rounded-lg p-2">
+          Si coché, l'antigel ne chauffe pas les jours Tempo Blancs (uniquement les jours Bleus), et vous recevez l'alerte ntfy en cas de gel extrême (≤ 1 °C) ou de radiateur programmé dans le Planning un jour Blanc.
+        </p>
+      </div>
+
       <!-- Fréquence n jours -->
       <div>
         <div class="flex justify-between items-center text-xs mb-1">
@@ -490,7 +506,7 @@
     </div><!-- fin #view-planning -->
 
     <footer class="text-center text-[11px] text-slate-500 pt-2 pb-4">
-      Cozytouch Antigel by JLDApps • Version 2.3 (11/12/2026)
+      Cozytouch Antigel by JLDApps • Version 2.4 (16/12/2026)
     </footer>
 
   </main>
@@ -546,6 +562,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2.3b"></script>
+  <script src="/static/app.js?v=2.4"></script>
 </body>
 </html>

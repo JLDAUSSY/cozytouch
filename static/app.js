@@ -39,6 +39,17 @@ function toggleInfo(id) {
   if (el) el.classList.toggle('hidden');
 }
 
+function confirmExcludeWhite(cb) {
+  const action = cb.checked ? 'exclure aussi les jours Tempo Blancs' : 'autoriser à nouveau la chauffe les jours Tempo Blancs';
+  const ok = confirm(
+    `Attention, vous allez modifier « Exclure les jours Blancs » pour ${action}.\n\n` +
+    `Êtes-vous certain de vouloir faire cette modification ?`
+  );
+  if (!ok) {
+    cb.checked = !cb.checked;
+  }
+}
+
 function confirmSliderChange(inputEl, labelId, unit, name, purpose) {
   const prev = inputEl.dataset.prev !== undefined ? inputEl.dataset.prev : inputEl.defaultValue;
   const nextVal = inputEl.value;
@@ -92,6 +103,10 @@ async function loadConfig() {
       el.value = currentConfig.extreme_frost_threshold;
       el.dataset.prev = currentConfig.extreme_frost_threshold;
       document.getElementById('val-extreme-threshold').textContent = currentConfig.extreme_frost_threshold + ' °C';
+    }
+    const whiteEl = document.getElementById('input-exclude-white');
+    if (whiteEl) {
+      whiteEl.checked = Boolean(currentConfig.exclude_white_days);
     }
     if (currentConfig.check_interval_days !== undefined) {
       const el = document.getElementById('input-check-interval');
@@ -400,6 +415,7 @@ async function saveSettings() {
   const payload = {
     temp_threshold: parseFloat(document.getElementById('input-temp-threshold').value),
     extreme_frost_threshold: parseFloat(document.getElementById('input-extreme-threshold').value),
+    exclude_white_days: Boolean(document.getElementById('input-exclude-white')?.checked),
     check_interval_days: parseInt(document.getElementById('input-check-interval').value),
     check_hour: parseInt(document.getElementById('select-check-hour').value),
     night_end_hour: parseInt(document.getElementById('select-night-end').value),
