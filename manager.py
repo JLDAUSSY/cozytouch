@@ -58,7 +58,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "password": os.environ.get("COZYTOUCH_PASSWORD", ""),
     "selected_device_urls": [],
     "temp_threshold": 3.0,            # Déclenchement si <= 3°C
-    "extreme_frost_threshold": 1.0,   # Alerte ntfy si <= 1°C en jour rouge
+    "extreme_frost_threshold": 1.0,   # Alerte ntfy si <= 1°C en jour rouge (ou blanc exclu)
+    "exclude_white_days": False,      # Si True, ne chauffe pas non plus les jours Tempo Blancs
     "check_interval_days": 1,         # Vérification tous les n jours (1 = tous les jours)
     "check_hour": 23,                 # Heure de relevé & début de chauffe (23h00)
     "night_end_hour": 6,              # Heure d'extinction le lendemain (06h00)
@@ -419,22 +420,25 @@ class AutomationManager:
             self.config["tempo_consecutive_failures"] = 0
             self.config["last_tempo_color"] = tempo_label
 
-            if code_jour == 3:
-                # Jour ROUGE -> pas d'allumage automatique
-                row["action_taken"] = "Jour ROUGE : laissé éteint"
-                self.log("WARNING", f"🔴 Jour Tempo ROUGE : pas d'allumage automatique pour {cold_names}.")
+            exclude_white = bool(self.config.get("exclude_white_days", False))
+            if code_jour == 3 or (code_jour == 2 and exclude_white):
+                # Jour ROUGE (ou BLANC si exclu) -> pas d'allumage automatique
+                color_upper = "ROUGE" if code_jour == 3 else "BLANC"
+                color_icon = "🔴" if code_jour == 3 else "⚪"
+                row["action_taken"] = f"Jour {color_upper} : laissé éteint"
+                self.log("WARNING", f"{color_icon} Jour Tempo {color_upper} : pas d'allumage automatique pour {cold_names}.")
 
                 if extreme_cold_heaters:
                     ext_names = ", ".join(f"{h['label']} ({h['temperature']}°C)" for h in extreme_cold_heaters)
-                    row["action_taken"] = "Jour ROUGE + Gel extrême : alerte envoyée"
-                    self.log("ALERT", f"🚨 GEL EXTRÊME (≤ {extreme_threshold}°C) en jour ROUGE : {ext_names}. Envoi notification...")
+                    row["action_taken"] = f"Jour {color_upper} + Gel extrême : alerte envoyée"
+                    self.log("ALERT", f"🚨 GEL EXTRÊME (≤ {extreme_threshold}°C) en jour {color_upper} : {ext_names}. Envoi notification...")
                     await NtfyService.send(
                         topic=self.config.get("ntfy_topic", ""),
-                        title="🚨 Gel extrême en Jour ROUGE",
+                        title=f"🚨 Gel extrême en Jour {color_upper}",
                         message=(
                             f"Température critique détectée : {ext_names} (≤ {extreme_threshold}°C).\n"
-                            f"Aujourd'hui est un jour Tempo ROUGE : les radiateurs sont restés éteints.\n"
-                            f"Voulez-vous forcer l'allumage en mode Éco depuis l'application ?"
+                            f"Aujourd'hui est un jour Tempo {color_upper} : les radiateurs sont restés éteints.\n"
+                            f"Voulez-vous forcer l'allumage depuis l'application ?"
                         ),
                         priority="urgent",
                         tags="cold_face,rotating_light",
@@ -714,8 +718,12 @@ class AutomationManager:
             return
 
         code_jour, _ = await TempoService.get_today_color()
-        if code_jour != 3:
+        exclude_white = bool(self.config.get("exclude_white_days", False))
+        if code_jour != 3 and not (code_jour == 2 and exclude_white):
             return
+
+        color_upper = "ROUGE" if code_jour == 3 else "BLANC"
+        color_icon = "🔴" if code_jour == 3 else "⚪"
 
         # Lister les radiateurs ayant au moins 1h programmée en eco ou normal aujourd'hui
         scheduled_items = []
@@ -736,16 +744,16 @@ class AutomationManager:
 
         if scheduled_items:
             summary = "\n".join(scheduled_items)
-            self.log("ALERT", f"🔴 Jour Tempo ROUGE : {len(scheduled_items)} radiateur(s) programmé(s) dans le Planning.")
+            self.log("ALERT", f"{color_icon} Jour Tempo {color_upper} : {len(scheduled_items)} radiateur(s) programmé(s) dans le Planning.")
             await NtfyService.send(
                 topic=self.config.get("ntfy_topic", ""),
-                title="🔴 Jour ROUGE : Planning actif",
+                title=f"{color_icon} Jour {color_upper} : Planning actif",
                 message=(
-                    f"Aujourd'hui est un jour Tempo ROUGE.\n"
+                    f"Aujourd'hui est un jour Tempo {color_upper}.\n"
                     f"Radiateurs programmés dans votre planning :\n{summary}"
                 ),
                 priority="high",
-                tags="red_circle,thermometer",
+                tags="red_circle,thermometer" if code_jour == 3 else "white_circle,thermometer",
                 click_url=self.config.get("pwa_url") or None,
             )
 
