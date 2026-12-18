@@ -104,7 +104,7 @@ async def root():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Endpoint pour UptimeRobot / cron-job.org afin de garder Render éveillé 24h/24."""
     return {
